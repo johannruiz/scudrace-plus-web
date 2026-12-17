@@ -14,7 +14,6 @@ struct Draw {
   params: vec4<f32>,     // ambient, fog density, fog start, unused
   quality: vec4<f32>,    // x: pass (1 opaque, -1 translucent, -1000 translucent depth), z: HUD shift
   light_shape: vec4<f32>, light_color: vec4<f32>, light_fog: vec4<f32>, light_controls: vec4<f32>,
-  hud_rotation: vec4<f32>,
 };
 @group(0) @binding(0) var texture_ram: texture_2d<u32>;   // 2048x2048 r16uint (as r32uint); 2048x4096 with the secret cars' sheet below
 @group(1) @binding(0) var<uniform> vp: Draw;
@@ -131,19 +130,6 @@ fn emit(v: VIn) -> VOut {
   var shift = 0.0;
   if ((v.flags & 0x4000u) != 0u) { shift = -vp.quality.z; } else if ((v.flags & 0x8000u) != 0u) { shift = vp.quality.z; }
   p.x += shift * p.w;
-  // Native HUD polygons identified by the existing Real3D HUD edge flags.
-  if ((v.flags & 0xc000u) != 0u && abs(vp.hud_rotation.x) > 0.00001) {
-    let ha = vp.hud_rotation.x;
-    let sa = vp.hud_rotation.y;
-    let aspect = max(0.001, vp.hud_rotation.z);
-    let hAspect = aspect * vp.hud_rotation.w;
-    let fit = max(abs(cos(ha)) + abs(sin(ha))/hAspect, abs(cos(ha)) + abs(sin(ha))*hAspect);
-    let angle = ha - sa;
-    let xy = vec2<f32>(p.x * aspect, p.y) / fit;
-    let rotated = vec2<f32>(cos(angle)*xy.x - sin(angle)*xy.y, sin(angle)*xy.x + cos(angle)*xy.y);
-    p.x = rotated.x / aspect;
-    p.y = rotated.y;
-  }
   p.y = -p.y;   // Vulkan clip space has +y down, WebGPU +y up (viewport origin is top-left in both)
   o.position = p; o.clip_w = p.w;
   return o;

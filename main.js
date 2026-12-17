@@ -131,11 +131,7 @@ let touchTilt = null;
 // Visual rotation is independent of the steering axis and calibration.
 let hudAngle = 0, hudTime = 0;
 function updateDynamicHud(now) {
-  // Preserve V1 behavior unless a graphical menu is positively identified.
-  // Link phase is not authoritative for standalone gameplay.
-  const flags = renderer?.flags;
-  const menu = Boolean(flags?.menuFill || flags?.pictureFill);
-  const active = running && !menu && $('overlay').hidden && !touchLayout?.editing;
+  const active = running && $('overlay').hidden && !touchLayout?.editing;
   const config = active ? touchTilt?.hudRotation() : null;
   const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
   hudTime = now;

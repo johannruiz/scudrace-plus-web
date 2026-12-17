@@ -89,7 +89,7 @@ export class Daytona2Renderer {
     const r3d = device.createShaderModule({ code: r3dCode });
     const comp = device.createShaderModule({ code: composeCode });
     this.r3dLayout0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'uint' } }] });
-    this.r3dLayout1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 208 } }] });
+    this.r3dLayout1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 192 } }] });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.r3dLayout0, this.r3dLayout1] });
     const storage = { type: 'read-only-storage' };
     this.r3dLayout2 = device.createBindGroupLayout({ entries: [0, 1, 2, 3, 4, 5].map(binding => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: storage })) });
@@ -370,7 +370,7 @@ export class Daytona2Renderer {
       const rect = [vx * sx, v.y * sy, vw * sx, v.h * sy];
       const x0 = Math.max(0, Math.floor(vx * sx)), y0 = Math.max(0, Math.floor(v.y * sy));
       const scissor = [x0, y0, Math.max(0, Math.min(outW - x0, Math.round(vw * sx))), Math.max(0, Math.min(outH - y0, Math.round(v.h * sy)))];
-      const uniform = new Float32Array(52);
+      const uniform = new Float32Array(48);
       uniform.set(vps.subarray(o + 8, o + 24), 0);   // proj
       if (v.full && !v.framedSky) { uniform[0] /= widen; uniform[8] /= widen; }
       uniform.set(vps.subarray(o + 24, o + 28), 16);   // sun
@@ -395,14 +395,6 @@ export class Daytona2Renderer {
           if (!row) uniform[30] *= k;   // HUD shift is added in clip x after the projection
         }
       }
-      // HUD-tagged geometry: map viewport coordinates to the composition view.
-      // Cancel the optional world rotation before composing the native HUD.
-      const ha = this.hudAngle || 0, sa = this.sceneAngle || 0;
-      if (v.full && ha && !this.flags?.menuFill && !this.flags?.pictureFill) {
-        uniform[48] = ha; uniform[49] = sa;
-        uniform[50] = view[2] / Math.max(1, view[3]);
-        uniform[51] = SCREEN_W / lay.viewW;
-      }
       for (let pass = 0; pass < 2; pass++) {
         const count = pass ? v.tc : v.oc, first = pass ? v.tf : v.of;
         if (!count) continue;
@@ -422,7 +414,7 @@ export class Daytona2Renderer {
     if (need > this.drawCapacity) {
       this.drawBuffer?.destroy(); this.drawCapacity = Math.max(need * 2, 64 * DRAW_STRIDE);
       this.drawBuffer = this.makeBuffer('draws', this.drawCapacity, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-      this.drawGroup = device.createBindGroup({ layout: this.r3dLayout1, entries: [{ binding: 0, resource: { buffer: this.drawBuffer, size: 208 } }] });
+      this.drawGroup = device.createBindGroup({ layout: this.r3dLayout1, entries: [{ binding: 0, resource: { buffer: this.drawBuffer, size: 192 } }] });
       this.drawData = new Float32Array(this.drawCapacity / 4);
     }
     draws.forEach((d, i) => this.drawData.set(d.u, i * DRAW_STRIDE / 4));
