@@ -241,7 +241,49 @@ async function resumeGame() {
 }
 $('closeBtn').addEventListener('click', () => resumeGame());
 $('menuBtn').addEventListener('click', () => openMenu());
-$('fullscreenBtn').addEventListener('click', () => document.fullscreenElement ? document.exitFullscreen?.() : html.requestFullscreen?.());
+const fullscreenButton = $('fullscreenBtn');
+const touchFullscreenButton = $('touchFullscreenBtn');
+const fullscreenAvailable = document.fullscreenEnabled &&
+  typeof html.requestFullscreen === 'function' && typeof document.exitFullscreen === 'function';
+
+function syncFullscreenButtons() {
+  const label = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen';
+  for (const button of [fullscreenButton, touchFullscreenButton]) {
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+}
+
+async function toggleFullscreen() {
+  if (!fullscreenAvailable) return;
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await html.requestFullscreen({ navigationUI: 'hide' });
+  } catch (error) {
+    console.warn('Could not toggle fullscreen:', error);
+  }
+}
+
+fullscreenButton.disabled = !fullscreenAvailable;
+touchFullscreenButton.hidden = !fullscreenAvailable;
+fullscreenButton.addEventListener('click', toggleFullscreen);
+// The arcade suppresses native touch gestures, so use the trusted touch release.
+// A touch pointerdown does not grant the activation required by requestFullscreen.
+let lastTouchRelease = -Infinity;
+touchFullscreenButton.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+  lastTouchRelease = performance.now();
+  if (touchFullscreenButton.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+    void toggleFullscreen();
+  }
+});
+touchFullscreenButton.addEventListener('click', event => {
+  if (event.pointerType === 'touch' || event.pointerType === 'pen' ||
+      (event.detail > 0 && !event.pointerType && performance.now() - lastTouchRelease < 800)) return;
+  void toggleFullscreen();
+});
+document.addEventListener('fullscreenchange', syncFullscreenButtons);
+syncFullscreenButtons();
 // Sound buttons (corner and touch): the icon shows the state, as in Daytona USA Web (2026-11-12).
 function updateSoundControls() {
   const label = audio.muted ? 'Unmute sound' : 'Mute sound';
