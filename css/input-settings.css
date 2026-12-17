@@ -74,6 +74,13 @@ html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-i
 }
 #touchControls .touch-layout-options[data-side="above"]::after{bottom:-7px}
 #touchControls .touch-layout-options[data-side="below"]::after{top:-7px;transform:translateX(-50%) rotate(225deg)}
+#touchControls .touch-layout-options[data-side="left"]::after{
+  top:var(--bubble-tail,50%);left:auto;right:-7px;transform:translateY(-50%) rotate(-45deg);
+}
+#touchControls .touch-layout-options[data-side="right"]::after{
+  top:var(--bubble-tail,50%);left:-7px;transform:translateY(-50%) rotate(135deg);
+}
+#touchControls .touch-layout-options.is-collapsed{opacity:0;pointer-events:none}
 #touchControls .touch-layout-options.is-moving{opacity:0;pointer-events:none}
 #touchControls .touch-layout-options.is-moving *{pointer-events:none}
 #touchControls [data-options]{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}

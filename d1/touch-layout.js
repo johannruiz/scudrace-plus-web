@@ -39,6 +39,31 @@ export function fitCenter(fraction, size, controlSize, margin = 0) {
   return clamp(fraction * size, inset, size - inset);
 }
 
+// Score visible placements against actual hit boxes, not the control's center alone.
+const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+  Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+export function bubblePlacement(area, target, bubble, obstacles = []) {
+  const margin = 8, gap = 12;
+  const { w, h } = bubble;
+  const maxX = Math.max(margin, area.w - w - margin);
+  const maxY = Math.max(margin, area.h - h - margin);
+  const cx = target.x + target.w / 2, cy = target.y + target.h / 2;
+  const candidates = [
+    ['above', cx - w / 2, target.y - h - gap],
+    ['below', cx - w / 2, target.y + target.h + gap],
+    ['left', target.x - w - gap, cy - h / 2],
+    ['right', target.x + target.w + gap, cy - h / 2],
+  ].map(([side, idealX, idealY]) => {
+    const x = clamp(idealX, margin, maxX), y = clamp(idealY, margin, maxY);
+    const rect = { x, y, w, h };
+    return { side, x, y, covered: overlap(rect, target) / Math.max(1, target.w * target.h),
+      blocked: obstacles.reduce((sum, item) => sum + overlap(rect, item) / Math.max(1, item.w * item.h), 0),
+      shift: Math.hypot(x - idealX, y - idealY) };
+  });
+  return candidates.sort((a, b) => a.covered - b.covered || a.blocked - b.blocked || a.shift - b.shift)[0];
+}
+
 export function createTouchLayout(panel, live, storage, { enter, exit }) {
   let saved = {};
   try { saved = sanitizeLayout(JSON.parse(storage.getItem(KEY))); } catch {}
@@ -63,10 +88,13 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   bar.innerHTML = `<button type="button" data-save>Save</button>
     <button type="button" data-cancel>Cancel</button>
     <button type="button" data-reset>Reset positions</button>
+    <button type="button" data-toggle-options hidden aria-expanded="false">Control options</button>
     <span role="status"></span>`;
   live.append(bar);
   const status = bar.querySelector('[role="status"]');
   const save = bar.querySelector('[data-save]');
+  const toggle = bar.querySelector('[data-toggle-options]');
+  let overlapMode = false, forceOptions = false;
 
   const options = document.createElement('div');
   options.className = 'touch-layout-options';
@@ -99,7 +127,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   }
   function renderOptions() {
     options.hidden = !selected;
-    if (!selected) return;
+    if (!selected) { toggle.hidden = true; return; }
     label.textContent = TARGETS[selected][1];
     for (const [key, { row, output }] of rows) {
       row.hidden = key === 'width' && selected !== 'steering';
@@ -108,10 +136,11 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   }
   function fade(hide) {
     options.classList.toggle('is-moving', hide);
-    options.inert = hide;
+    options.inert = hide || options.classList.contains('is-collapsed');
   }
   function select(id) {
     if (selected) nodes[selected].classList.remove('touch-layout-selected');
+    if (selected !== id) { overlapMode = false; forceOptions = false; }
     selected = id;
     if (id) nodes[id].classList.add('touch-layout-selected');
     renderOptions();
@@ -122,27 +151,41 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     delete draft[selected]; renderOptions(); sync();
   });
 
+  bindTouchActivation(toggle, () => {
+    if (!draft || !selected || fingers.size) return;
+    forceOptions = !forceOptions;
+    positionOptions();
+  });
+
   function positionOptions() {
     if (!selected || options.hidden) return;
     const area = live.getBoundingClientRect();
-    const target = nodes[selected].getBoundingClientRect();
     if (!area.width || !area.height) return;
-    const width = options.offsetWidth, height = options.offsetHeight;
-    const gap = 12, margin = 8;
-    const center = target.left + target.width / 2 - area.left;
-    const top = target.top - area.top, bottom = target.bottom - area.top;
-    const toolbarBottom = Math.max(margin, bar.getBoundingClientRect().bottom - area.top + 6);
-    const above = top - gap - height;
-    const below = bottom + gap;
-    const maxY = Math.max(margin, area.height - height - margin);
-    const maxX = Math.max(margin, area.width - width - margin);
-    const useAbove = above >= toolbarBottom || (below > maxY && top - toolbarBottom >= area.height - bottom);
-    const x = clamp(center - width / 2, margin, maxX);
-    const y = clamp(useAbove ? above : below, Math.min(toolbarBottom, maxY), maxY);
+    const local = node => {
+      const box = node.getBoundingClientRect();
+      return { x: box.left - area.left, y: box.top - area.top, w: box.width, h: box.height };
+    };
+    const target = local(nodes[selected]);
+    // Keep the gear group out of the obstacle list: its individual buttons count.
+    const obstacles = [local(bar), ...Object.entries(nodes)
+      .filter(([id]) => id !== selected && id !== 'gears' && !(selected === 'gears' && ['up', 'down'].includes(id)))
+      .map(([, node]) => local(node))];
+    const w = options.offsetWidth, h = options.offsetHeight;
+    const { x, y, side, covered } = bubblePlacement({ w: area.width, h: area.height }, target, { w, h }, obstacles);
+    if (covered < 0.5) forceOptions = false;
+    overlapMode = covered >= 0.5;
+    toggle.hidden = !overlapMode;
+    toggle.setAttribute('aria-expanded', String(overlapMode && forceOptions));
+    toggle.textContent = forceOptions ? 'Hide control options' : 'Control options';
+    // Keep it measurable while collapsed, but do not intercept taps or focus.
+    options.classList.toggle('is-collapsed', overlapMode && !forceOptions);
+    options.inert = (overlapMode && !forceOptions) || options.classList.contains('is-moving');
     options.style.left = `${x}px`;
     options.style.top = `${y}px`;
-    options.style.setProperty('--bubble-tail', `${clamp(center - x, 12, Math.max(12, width - 12))}px`);
-    options.dataset.side = useAbove ? 'above' : 'below';
+    const vertical = side === 'above' || side === 'below';
+    const tail = vertical ? target.x + target.w / 2 - x : target.y + target.h / 2 - y;
+    options.style.setProperty('--bubble-tail', `${clamp(tail, 12, Math.max(12, (vertical ? w : h) - 12))}px`);
+    options.dataset.side = side;
   }
 
   function place() {
@@ -198,7 +241,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     gesture = second ? { span: Math.max(12, distance(first, second)), size: value(selected, 'size'), x, y }
       : { start: first, dx: x - first.x, dy: y - first.y, moving: false };
-    if (second) fade(true);
+    if (second) { forceOptions = false; fade(true); }
   }
   function finish(commit) {
     if (!draft) return;
@@ -275,6 +318,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
       renderOptions();
     } else if (gesture.moving || distance(point, gesture.start) >= 6) {
       gesture.moving = true;
+      forceOptions = false;
       fade(true);
       move(selected, point.x + gesture.dx, point.y + gesture.dy);
     }
