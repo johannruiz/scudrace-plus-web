@@ -131,12 +131,11 @@ let touchTilt = null;
 // Visual rotation is independent of the steering axis and calibration.
 let hudAngle = 0, hudTime = 0;
 function updateDynamicHud(now) {
-  const phase = (host?.module?._dayto_web_link_phase?.() || 0) >>> 0;
-  const racing = (phase & 0x1000000) !== 0 && ((phase >>> 8) & 255) === 1;
-  // Fallback for standalone builds without a valid link phase.
+  // Preserve V1 behavior unless a graphical menu is positively identified.
+  // Link phase is not authoritative for standalone gameplay.
   const flags = renderer?.flags;
-  const onTrack = (phase & 0x1000000) ? racing : !!(flags?.clipHud && !flags?.menuFill && !flags?.pictureFill);
-  const active = running && onTrack && !flags?.menuFill && $('overlay').hidden && !touchLayout?.editing;
+  const menu = Boolean(flags?.menuFill || flags?.pictureFill);
+  const active = running && !menu && $('overlay').hidden && !touchLayout?.editing;
   const config = active ? touchTilt?.hudRotation() : null;
   const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
   hudTime = now;

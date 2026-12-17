@@ -398,7 +398,7 @@ export class Daytona2Renderer {
       // HUD-tagged geometry: map viewport coordinates to the composition view.
       // Cancel the optional world rotation before composing the native HUD.
       const ha = this.hudAngle || 0, sa = this.sceneAngle || 0;
-      if (v.full && ha && this.flags?.clipHud && !this.flags?.menuFill) {
+      if (v.full && ha && !this.flags?.menuFill && !this.flags?.pictureFill) {
         uniform[48] = ha; uniform[49] = sa;
         uniform[50] = view[2] / Math.max(1, view[3]);
         uniform[51] = SCREEN_W / lay.viewW;
