@@ -1,4 +1,5 @@
-// Layout only: never attach gameplay handlers to the settings preview.
+import { bindTouchActivation } from './touch-guard.js?v=53.8.59';
+
 const KEY = 'scudplus-touch-layout-v1';
 const TARGETS = {
   steering: ['[data-steering]', 'Steering pad'],
@@ -25,112 +26,154 @@ export function fitCenter(fraction, size, controlSize, margin = 0) {
   return clamp(fraction * size, inset, size - inset);
 }
 
-export function createTouchLayout(panel, live, storage) {
-  let layout = {};
-  try { layout = sanitizeLayout(JSON.parse(storage?.getItem(KEY))); } catch {}
+export function createTouchLayout(panel, live, storage, { enter, exit }) {
+  let saved = {};
+  try { saved = sanitizeLayout(JSON.parse(storage.getItem(KEY))); } catch {}
+  let draft = null, drag = null, frame = null;
+  const nodes = Object.fromEntries(Object.entries(TARGETS)
+    .map(([id, [selector]]) => [id, live.querySelector(selector)]));
   const section = document.createElement('section');
   section.className = 'touch-layout-editor';
   section.innerHTML = `<h3>Button layout</h3>
-    <p>Drag the controls below or focus one and use the arrow keys. Changes are saved on this device.</p>
-    <div class="touch-controls touch-layout-preview" aria-label="Touch layout preview"></div>
-    <button class="input-reset" type="button">Reset positions</button>`;
+    <p>Start Single Player to move the actual controls over the game.</p>
+    <button class="input-reset" type="button">Edit on game screen</button>
+    <p role="status"></p>`;
   panel.append(section);
-  const preview = section.querySelector('.touch-layout-preview');
-  for (const selector of ['.steering-pad', '.touch-gears', '.touch-pedals']) {
-    const clone = live.querySelector(selector).cloneNode(true);
-    clone.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
-    preview.append(clone);
-  }
-  const targets = surface => Object.fromEntries(Object.entries(TARGETS)
-    .map(([id, [selector]]) => [id, surface.querySelector(selector)]));
-  const liveTargets = targets(live), previewTargets = targets(preview);
-  const save = () => { try { storage?.setItem(KEY, JSON.stringify(layout)); } catch {} };
-  let frame = null;
+  const launch = section.querySelector('button');
+  const settingsStatus = section.querySelector('[role="status"]');
+  const bar = document.createElement('div');
+  bar.className = 'touch-layout-bar';
+  bar.hidden = true;
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Edit touch layout');
+  bar.innerHTML = `<button type="button" data-save>Save</button>
+    <button type="button" data-cancel>Cancel</button>
+    <button type="button" data-reset>Reset positions</button>
+    <span role="status"></span>`;
+  live.append(bar);
+  const status = bar.querySelector('[role="status"]');
+  const save = bar.querySelector('[data-save]');
 
-  function place(surface, nodes) {
-    const bounds = surface.getBoundingClientRect();
+  function place() {
+    const bounds = live.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    // Reset translations before measuring the original responsive CSS layout.
+    // Measure the default positions before applying the saved or draft offsets.
     for (const node of Object.values(nodes)) node.style.removeProperty('translate');
-    const placements = Object.entries(layout).map(([id, point]) => {
+    const placements = Object.entries(draft ?? saved).map(([id, point]) => {
       const node = nodes[id], box = node.getBoundingClientRect();
-      // Pedal buttons inherit the CSS scale of their parent group.
+      const parent = node.parentElement;
       const scale = id === 'gas' || id === 'brake'
-        ? node.parentElement.getBoundingClientRect().width / (node.parentElement.offsetWidth || 1) : 1;
+        ? parent.getBoundingClientRect().width / (parent.offsetWidth || 1) || 1 : 1;
       const x = fitCenter(point.x, bounds.width, box.width, 6);
       const y = fitCenter(point.y, bounds.height, box.height, 6);
-      return [node, (bounds.left + x - box.left - box.width / 2) / (scale || 1),
-        (bounds.top + y - box.top - box.height / 2) / (scale || 1)];
+      return [node, (bounds.left + x - box.left - box.width / 2) / scale,
+        (bounds.top + y - box.top - box.height / 2) / scale];
     });
     for (const [node, x, y] of placements) node.style.translate = `${x}px ${y}px`;
   }
-
-  function refresh() {
-    if (frame !== null) return;
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      place(preview, previewTargets);
-      place(live, liveTargets);
-    });
-  }
   function sync() {
-    for (const name of ['--touch-button-scale', '--touch-steering-width']) {
-      preview.style.setProperty(name, live.style.getPropertyValue(name));
-    }
-    refresh();
+    if (frame !== null) return;
+    frame = requestAnimationFrame(() => { frame = null; place(); });
   }
-  function move(id, clientX, clientY) {
-    const bounds = preview.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    layout[id] = { x: clamp((clientX - bounds.left) / bounds.width, 0, 1),
-      y: clamp((clientY - bounds.top) / bounds.height, 0, 1) };
-    refresh();
+  function move(id, x, y) {
+    const bounds = live.getBoundingClientRect();
+    if (!draft || !bounds.width || !bounds.height) return;
+    draft[id] = { x: clamp((x - bounds.left) / bounds.width, 0, 1),
+      y: clamp((y - bounds.top) / bounds.height, 0, 1) };
+    sync();
   }
-
-  let drag = null;
-  for (const [id, node] of Object.entries(previewTargets)) {
-    node.tabIndex = 0;
-    node.setAttribute('aria-label', TARGETS[id][1] + ' position. Use arrow keys to move.');
-    node.querySelectorAll('button').forEach(button => { button.tabIndex = -1; });
-    node.addEventListener('pointerdown', event => {
-      if (drag || event.button !== 0) return;
-      event.preventDefault();
-      node.focus({ preventScroll: true });
-      const box = node.getBoundingClientRect();
-      node.setPointerCapture(event.pointerId);
-      drag = { id, pointer: event.pointerId, x: box.left + box.width / 2 - event.clientX,
-        y: box.top + box.height / 2 - event.clientY };
-    });
-    node.addEventListener('pointermove', event => {
-      if (drag?.id === id && drag.pointer === event.pointerId) {
-        move(id, event.clientX + drag.x, event.clientY + drag.y);
-      }
-    });
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      node.addEventListener(type, event => {
-        if (drag?.id !== id || drag.pointer !== event.pointerId) return;
-        drag = null;
-        save();
-      });
-    }
-    node.addEventListener('keydown', event => {
-      const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-      if (!delta) return;
-      event.preventDefault();
-      const box = node.getBoundingClientRect(), step = event.shiftKey ? 16 : 4;
-      move(id, box.left + box.width / 2 + step * delta[0], box.top + box.height / 2 + step * delta[1]);
-      save();
-    });
-  }
-  section.querySelector('.input-reset').addEventListener('click', () => {
+  function release() {
+    if (!drag) return;
+    const { node, pointer } = drag;
     drag = null;
-    layout = {};
-    save();
-    refresh();
+    if (node.hasPointerCapture(pointer)) node.releasePointerCapture(pointer);
+  }
+  function finish(commit) {
+    if (!draft) return;
+    if (commit) {
+      const value = JSON.stringify(draft);
+      try {
+        storage.setItem(KEY, value);
+        if (storage.getItem(KEY) !== value) throw new Error('Storage unavailable');
+      } catch {
+        status.textContent = 'Could not save. Check browser storage or select Cancel.';
+        return;
+      }
+      saved = draft;
+    }
+    release();
+    draft = null;
+    live.classList.remove('touch-layout-editing');
+    bar.hidden = true;
+    place();
+    exit();
+    settingsStatus.textContent = commit ? 'Layout saved.' : 'Layout changes discarded.';
+    launch.focus({ preventScroll: true });
+  }
+  launch.addEventListener('click', () => {
+    if (draft) return;
+    if (!enter()) {
+      settingsStatus.textContent = 'Enter the Single Player arcade first, then reopen Touch controls.';
+      return;
+    }
+    draft = sanitizeLayout(saved);
+    live.classList.add('touch-layout-editing');
+    bar.hidden = false;
+    status.textContent = 'Drag the controls, then select Save.';
+    place();
+    save.focus({ preventScroll: true });
   });
-  const observer = new ResizeObserver(refresh);
-  observer.observe(preview);
-  observer.observe(live);
+  bindTouchActivation(save, () => finish(true));
+  bindTouchActivation(bar.querySelector('[data-cancel]'), () => finish(false));
+  bindTouchActivation(bar.querySelector('[data-reset]'), () => {
+    if (!draft) return;
+    release();
+    draft = {};
+    sync();
+    status.textContent = 'Default positions previewed. Select Save to keep them.';
+  });
+
+  // Intercept the real controls before their normal game handlers see the gesture.
+  live.addEventListener('pointerdown', event => {
+    if (!draft || bar.contains(event.target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (drag || event.button !== 0) return;
+    const target = Object.entries(nodes).find(([, node]) => node.contains(event.target));
+    if (!target) return;
+    const [id, node] = target, box = node.getBoundingClientRect();
+    node.setPointerCapture(event.pointerId);
+    drag = { id, node, pointer: event.pointerId,
+      dx: box.left + box.width / 2 - event.clientX,
+      dy: box.top + box.height / 2 - event.clientY };
+  }, true);
+  live.addEventListener('pointermove', event => {
+    if (!draft || bar.contains(event.target)) return;
+    event.stopImmediatePropagation();
+    if (drag?.pointer === event.pointerId) move(drag.id, event.clientX + drag.dx, event.clientY + drag.dy);
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    live.addEventListener(type, event => {
+      if (!draft || bar.contains(event.target)) return;
+      event.stopImmediatePropagation();
+      if (drag?.pointer === event.pointerId) release();
+    }, true);
+  }
+  live.addEventListener('click', event => {
+    if (draft && !bar.contains(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('keydown', event => {
+    if (!draft || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    finish(false);
+  }, true);
+  window.addEventListener('blur', release);
+  window.addEventListener('resize', () => { release(); sync(); });
+  new ResizeObserver(sync).observe(live);
   sync();
-  return { sync };
+  return { sync, get editing() { return draft !== null; } };
 }

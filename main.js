@@ -101,9 +101,28 @@ window.addEventListener('gamepaddisconnected', () => rumble.disconnect());
 const controllerControls = createControllerControls($('controllerControls'), { storage, reservedIds: () => wheelControls.reservedIds(), wheelPad: () => wheelControls.feedbackPad() });
 const keyboardControls = createKeyboardControls($('keyboardControls'), { held, storage, settings, mobile, onSetting: changeSetting });
 if (mobile) $('inputTabLabel').textContent = 'Touch controls';
-const touchLayout = mobile ? createTouchLayout($('keyboardControls'), $('touchControls'), storage) : null;
+const touchLayout = mobile ? createTouchLayout($('keyboardControls'), $('touchControls'), storage, {
+  enter() {
+    // Use the real arcade viewport. Keep inputs disabled while the picture runs.
+    if (!started || !running || outOfRace || sessionKind !== 'single' || $('overlay').hidden) return false;
+    controls.enabled = false;
+    controls.clear();
+    held.clear();
+    $('overlay').hidden = true;
+    html.classList.remove('launcher-open');
+    host.setPaused(false);
+    return true;
+  },
+  exit() {
+    host.setPaused(true);
+    controls.clear();
+    held.clear();
+    $('overlay').hidden = false;
+    html.classList.add('launcher-open');
+  },
+}) : null;
 const touch = createTouchControls($('touchControls'), {
-  isRunning: () => running && $('overlay').hidden,
+  isRunning: () => running && $('overlay').hidden && !touchLayout?.editing,
   shift: amount => controls.shift(amount), menu: () => openMenu(), sound: () => toggleSound(),
   settings: () => { const p = $('touchControls').querySelector('.touch-service'); p.hidden = !p.hidden; },
 });
