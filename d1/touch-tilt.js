@@ -226,7 +226,7 @@ export function createTouchTilt(panel) {
     if (!hud.checked || !enabled || capture || document.hidden || center === null || sample === null || performance.now() - sampleAt > FRESH_MS) return null;
     const delta = ((sample - center + 540) % 360) - 180;
     const limit = Number(hudMax.value);
-    return { angle: clamp(-delta * Number(hudInt.value) / 100, -limit, limit), scene: get('hud-scene').checked };
+    return { angle: clamp(delta * Number(hudInt.value) / 100, -limit, limit), scene: get('hud-scene').checked };
   }, read() {
     if (!enabled || document.hidden || capture) return 0;
     rotate();
