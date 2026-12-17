@@ -19,6 +19,14 @@ export function createTouchControls(root, {isRunning, shift, menu, settings, sou
   function throttleMove(e){const b=launchTrack.getBoundingClientRect();throttle=Math.round(Math.max(0,Math.min(100,(b.bottom-e.clientY)/Math.max(1,b.height)*100)));paintThrottle();}
   const pad=root.querySelector('[data-steering]');
   const knob=root.querySelector('.steering-knob');
+  let paintedTilt=0;
+  function paintTilt(value){
+    if(steeringPointer!==null||value===paintedTilt)return;
+    paintedTilt=value;
+    // Layout dimensions are unscaled, just like the knob's CSS translation.
+    const travel=value?Math.max(1,pad.clientWidth/2-knob.offsetWidth/2-14):0;
+    knob.style.transform=value?`translateX(${value/100*travel}px)`:'';
+  }
   function move(e){
     const box=pad.getBoundingClientRect();
     const scale=box.width/Math.max(1,pad.offsetWidth)||1;
@@ -46,7 +54,7 @@ export function createTouchControls(root, {isRunning, shift, menu, settings, sou
   launch?.addEventListener('blur',()=>{if(throttlePointer===null){throttle=0;paintThrottle();}});
   pad.addEventListener('pointerdown',e=>{
     if(!isRunning() || steeringPointer!==null)return;
-    e.preventDefault();steeringPointer=e.pointerId;pad.setPointerCapture(e.pointerId);move(e);
+    e.preventDefault();paintedTilt=0;steeringPointer=e.pointerId;pad.setPointerCapture(e.pointerId);move(e);
   });
   pad.addEventListener('pointermove',e=>{if(e.pointerId===steeringPointer)move(e);});
   for(const button of root.querySelectorAll('[data-action]')){
@@ -63,10 +71,10 @@ export function createTouchControls(root, {isRunning, shift, menu, settings, sou
   bindTouchActivation(root.querySelector('[data-menu]'),menu);
   bindTouchActivation(root.querySelector('[data-settings]'),settings);
   bindTouchActivation(root.querySelector('[data-sound]'),sound);
-  const clear=()=>{pointers.clear();steeringPointer=null;steering=0;throttlePointer=null;throttle=0;paintThrottle();showLaunch();knob.style.transform='';root.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));};
+  const clear=()=>{pointers.clear();steeringPointer=null;steering=0;paintedTilt=0;throttlePointer=null;throttle=0;paintThrottle();showLaunch();knob.style.transform='';root.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));};
   window.addEventListener('blur',clear);
   window.addEventListener('resize',clear);
-  return {clear,get steeringHeld(){return steeringPointer!==null;},updateLaunch(scene,seconds){launchEnabled=launchWindow.update(scene,seconds);if(![20,21,22].includes(scene)){throttlePointer=null;throttle=0;paintThrottle();}else if(!launchEnabled&&throttlePointer===null&&throttle){throttle=0;paintThrottle();}showLaunch();},read(){
+  return {clear,paintTilt,get steeringHeld(){return steeringPointer!==null;},updateLaunch(scene,seconds){launchEnabled=launchWindow.update(scene,seconds);if(![20,21,22].includes(scene)){throttlePointer=null;throttle=0;paintThrottle();}else if(!launchEnabled&&throttlePointer===null&&throttle){throttle=0;paintThrottle();}showLaunch();},read(){
     const actions=new Set(pointers.values());
     let buttons=0;
     if(actions.has('coin'))buttons|=1;

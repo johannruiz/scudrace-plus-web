@@ -140,7 +140,9 @@ const drivingTouch = mobile ? {
     const state = touch.read();
     // A held steering pad wins even when the thumb is centered.
     if (!touchTilt || touch.steeringHeld || !running || !$('overlay').hidden || touchLayout?.editing) return state;
-    return { ...state, steer: touchTilt.read() };
+    const steer = touchTilt.read();
+    touch.paintTilt(steer);
+    return { ...state, steer };
   },
 } : touch;
 const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch: drivingTouch, settings,

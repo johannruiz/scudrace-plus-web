@@ -98,3 +98,12 @@ html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-i
   .touch-controls .touch-top{flex-wrap:wrap}
   .touch-controls .touch-service{top:calc(122px * max(1,var(--touch-button-scale)))}
 }
+
+/* Calibration preview uses the same signed steering axis as the game. */
+.tilt-calibration{margin:8px 0 12px}
+.tilt-calibration .tilt-ready{background:#17653b;border-color:#17653b;color:#fff;font-weight:700}
+.tilt-calibration .tilt-ready:disabled{opacity:.65}
+.tilt-meter{position:relative;box-sizing:border-box;height:12px;width:43.75%;margin:12px auto;
+  border-radius:8px;background:#4b9dff;overflow:hidden}
+.tilt-meter::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff}
+.tilt-meter-marker{position:absolute;left:50%;top:0;bottom:0;width:5px;background:#000;transform:translateX(-50%)}
