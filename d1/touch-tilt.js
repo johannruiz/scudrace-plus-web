@@ -36,7 +36,7 @@ export function createTouchTilt(panel) {
   const orientation = window.screen.orientation;
   const screenAngle = () => orientation?.angle ?? window.orientation ?? 0;
   let enabled = false, sample = null, center = null, angle = screenAngle();
-  let timer = null, filtered = 0, lastRead = null;
+  let timer = null, filtered = 0, lastRead = null, needsRecalibration = false;
   const report = text => { if (status.textContent !== text) status.textContent = text; };
   function clearSample() {
     sample = null; filtered = 0; lastRead = null; calibrate.disabled = true;
@@ -45,7 +45,8 @@ export function createTouchTilt(panel) {
     const next = screenAngle();
     if (angle === next) return;
     angle = next; center = null; clearSample();
-    if (enabled) report('Screen rotated. Hold the phone upright and recalibrate.');
+    needsRecalibration = true;
+    if (enabled) report('Screen rotated. Hold the phone steady and select Calibrate center.');
   }
   function receive(event) {
     if (document.hidden) return;
@@ -58,7 +59,8 @@ export function createTouchTilt(panel) {
     }
     clearTimeout(timer);
     calibrate.disabled = false;
-    report(center === null ? 'Hold the phone steady and select Calibrate center.' : 'Tilt steering is active.');
+    report(needsRecalibration ? 'Screen rotated. Hold the phone steady and select Calibrate center.' :
+      center === null ? 'Hold the phone steady and select Calibrate center.' : 'Tilt steering is active.');
   }
   function suspend() {
     clearSample();
@@ -72,7 +74,7 @@ export function createTouchTilt(panel) {
     window.removeEventListener('orientationchange', rotate);
     orientation?.removeEventListener('change', rotate);
     document.removeEventListener('visibilitychange', visibility);
-    clearTimeout(timer); clearSample(); center = null;
+    clearTimeout(timer); clearSample(); center = null; needsRecalibration = false;
     enable.textContent = 'Enable tilt steering';
     report('Tilt steering is off.');
   }
@@ -104,8 +106,9 @@ export function createTouchTilt(panel) {
     } finally { enable.disabled = false; }
   });
   calibrate.addEventListener('click', () => {
+    rotate(); // Reject a sample from the previous screen orientation.
     if (!enabled || sample === null) return;
-    center = sample; filtered = 0; lastRead = null;
+    center = sample; filtered = 0; lastRead = null; needsRecalibration = false;
     report('Center calibrated. Tilt steering is active.');
   });
   for (const [name, slider] of [['range', range], ['deadzone', deadzone]]) {

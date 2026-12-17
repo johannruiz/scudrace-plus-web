@@ -33,3 +33,10 @@ html.mobile-gestures input:not([type=range]):not([type=checkbox]):not([type=radi
 .launch-throttle-track b{position:absolute;left:50%;bottom:calc(var(--launch-level)*1%);width:26px;height:10px;transform:translate(-50%,50%);border:1px solid #8bb8ff;border-radius:4px;background:#2366e8;box-shadow:0 1px 4px #0008}
 .touch-launch-throttle output{font:700 10px Arial,sans-serif;font-variant-numeric:tabular-nums}
 @media(orientation:landscape) and (max-height:500px){.touch-launch-throttle{bottom:calc(98px + env(safe-area-inset-bottom));height:108px}}
+
+/* Keep the extra touch toolbar button reachable on narrow portrait screens. */
+.touch-controls .touch-top #touchFullscreenBtn{font-size:calc(18px * var(--touch-button-scale))}
+@media(max-width:430px) and (orientation:portrait){
+  .touch-controls .touch-top{flex-wrap:wrap}
+  .touch-controls .touch-service{top:calc(122px * max(1,var(--touch-button-scale)))}
+}
