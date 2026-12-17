@@ -41,10 +41,11 @@ fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
   // Sample unconditionally (uniform control flow for implicit derivatives).
   let a = pc.rotation.y;
   let aspect = pc.rotation.z;
-  let zoom = max(abs(cos(a)) + abs(sin(a))/aspect, abs(cos(a)) + abs(sin(a))*aspect);
+  // Keep original world scale. Uncovered corners are black.
   var world = p;
-  if (abs(a) > 0.00001) { world = rotate_uv(p, a, aspect, zoom); }
-  let s = textureSampleLevel(scene3d, linear3d, clamp(world, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+  if (abs(a) > 0.00001) { world = rotate_uv(p, a, aspect, 1.0); }
+  var s = textureSampleLevel(scene3d, linear3d, clamp(world, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+  if (abs(a) > 0.00001 && (any(world < vec2<f32>(0.0)) || any(world > vec2<f32>(1.0)))) { s = vec4<f32>(0.0, 0.0, 0.0, 1.0); }
   var q = vec2<f32>((p.x - pc.layer2d.x) / pc.layer2d.y, p.y);
   let edge = vec2<f32>((q.x * SIZE_X + BACK_MARGIN) / BACK_X, q.y);
   let qb = vec2<f32>(clamp(edge.x, 0.5 / BACK_X, 1.0 - 0.5 / BACK_X), q.y);
