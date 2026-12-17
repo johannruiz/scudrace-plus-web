@@ -25,6 +25,7 @@ import { startRumbleLog } from './rumble-log.js';
 import { createWheelControls } from './d1/wheel-controls.js';
 import { mountFfbHelper } from './ffb-helper-ui.js';
 import { createTouchControls } from './d1/touch.js';
+import { createTouchTilt } from './d1/touch-tilt.js';
 import { mountMenuGamepad } from './d1/menu-gamepad.js';
 import { createGamepadHome } from './d1/gamepad-home.js';
 import { protectTouchSurface } from './d1/touch-guard.js';
@@ -105,7 +106,13 @@ const touch = createTouchControls($('touchControls'), {
   shift: amount => controls.shift(amount), menu: () => openMenu(), sound: () => toggleSound(),
   settings: () => { const p = $('touchControls').querySelector('.touch-service'); p.hidden = !p.hidden; },
 });
-const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch, settings,
+const tilt = mobile ? createTouchTilt($('keyboardControls')) : null;
+// Keep the touch pad as a manual override; leave pedals and button bits intact.
+const touchInput = tilt ? { ...touch, read() {
+  const state = touch.read();
+  return { ...state, steer: state.steer || tilt.read() };
+} } : touch;
+const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch: touchInput, settings,
   blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
 protectTouchSurface(document.querySelector('.arcade'), { mobile });
 html.classList.toggle('touch-device', navigator.maxTouchPoints > 0 || matchMedia('(any-pointer:coarse)').matches);
