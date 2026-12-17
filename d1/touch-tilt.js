@@ -23,12 +23,19 @@ export function createTouchTilt(panel) {
   card.className = 'input-preview-card touch-layout-editor';
   card.innerHTML = `<summary>Tilt steering</summary>
     <p>Hold your phone at a comfortable driving angle, then calibrate. Touch steering stays available.</p>
+    <details>
+      <summary>Motion sensor permission</summary>
+      <p>If access is blocked in Brave on Android, open <strong>Settings &gt; Site settings &gt; All sites</strong>,
+        select this site, and allow <strong>Motion sensors</strong> (or <strong>Motion and light sensors</strong>,
+        depending on your browser language and version). Reload and select Enable tilt steering again.</p>
+    </details>
     <button class="input-reset" type="button" data-enable>Enable tilt steering</button>
     <button class="input-reset" type="button" data-center disabled>Calibrate center</button>
-    <p><label>Full steering angle <input data-range type="range" min="15" max="60" value="35"> <output data-range-value>35&deg;</output></label></p>
+    <p><label>Full steering angle <input data-range type="range" min="15" max="80" value="35"> <output data-range-value>35&deg;</output></label></p>
     <p><label>Dead zone <input data-deadzone type="range" min="0" max="10" value="3"> <output data-deadzone-value>3&deg;</output></label></p>
     <p><label><input data-invert type="checkbox"> Invert steering</label></p>
     <p role="status" data-status>Tilt steering is off.</p>`;
+  const uiPermissionHelp = card.querySelector('details');
   panel.append(card);
   const get = name => card.querySelector(`[data-${name}]`);
   const enable = get('enable'), calibrate = get('center'), status = get('status');
@@ -87,7 +94,8 @@ export function createTouchTilt(panel) {
     try {
       // On browsers that require permission, request it from the button gesture.
       if (typeof sensor.requestPermission === 'function' && await sensor.requestPermission() !== 'granted') {
-        report('Motion access was denied. Touch steering is still available.');
+        report('Motion access was denied. See Motion sensor permission above, or use touch steering.');
+        uiPermissionHelp.open = true;
         return;
       }
       enabled = true; angle = screenAngle();

@@ -344,9 +344,14 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     event.stopImmediatePropagation();
     finish(false);
   }, true);
+  function refreshViewport() {
+    // End the current drag/pinch, not the editing session or its unsaved draft.
+    release();
+    sync();
+  }
   window.addEventListener('blur', release);
-  window.addEventListener('resize', () => { release(); sync(); });
+  window.addEventListener('resize', refreshViewport);
   new ResizeObserver(sync).observe(live);
   sync();
-  return { sync, get editing() { return draft !== null; } };
+  return { sync, refreshViewport, get editing() { return draft !== null; } };
 }

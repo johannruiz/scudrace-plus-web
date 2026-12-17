@@ -347,6 +347,24 @@ touchFullscreenButton.addEventListener('click', event => {
 });
 document.addEventListener('fullscreenchange', onFullscreenChange);
 syncFullscreenButtons();
+
+if (mobile) {
+  // The browser rotates the canvas and DOM HUD together. A 180-degree change
+  // can leave viewport dimensions unchanged, so do not rely on resize alone.
+  const readScreenAngle = () => fullscreenOrientation?.angle ?? window.orientation ?? 0;
+  let hudAngle = readScreenAngle();
+  const refreshMobileHUD = () => {
+    const nextAngle = readScreenAngle();
+    if (nextAngle === hudAngle) return;
+    hudAngle = nextAngle;
+    touch.clear();
+    touchLayout?.refreshViewport();
+    // Refresh again after the browser has settled the rotated viewport.
+    requestAnimationFrame(() => touchLayout?.sync());
+  };
+  fullscreenOrientation?.addEventListener('change', refreshMobileHUD);
+  window.addEventListener('orientationchange', refreshMobileHUD);
+}
 // Sound buttons (corner and touch): the icon shows the state, as in Daytona USA Web (2026-11-12).
 function updateSoundControls() {
   const label = audio.muted ? 'Unmute sound' : 'Mute sound';
