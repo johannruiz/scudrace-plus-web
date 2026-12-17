@@ -33,3 +33,14 @@ html.mobile-gestures input:not([type=range]):not([type=checkbox]):not([type=radi
 .launch-throttle-track b{position:absolute;left:50%;bottom:calc(var(--launch-level)*1%);width:26px;height:10px;transform:translate(-50%,50%);border:1px solid #8bb8ff;border-radius:4px;background:#2366e8;box-shadow:0 1px 4px #0008}
 .touch-launch-throttle output{font:700 10px Arial,sans-serif;font-variant-numeric:tabular-nums}
 @media(orientation:landscape) and (max-height:500px){.touch-launch-throttle{bottom:calc(98px + env(safe-area-inset-bottom));height:108px}}
+
+/* Settings-only preview; the actual arcade keeps its existing touch controls. */
+.touch-layout-editor{margin-top:16px;min-width:0}
+.touch-layout-editor p{font-size:12px;line-height:1.45}
+.touch-controls.touch-layout-preview{display:block;position:relative;inset:auto;z-index:auto;
+  width:100%;height:clamp(210px,42vw,340px);margin:10px 0;overflow:hidden;
+  background:#252723;border-radius:8px;pointer-events:auto}
+.touch-layout-preview .steering-pad,.touch-layout-preview .touch-gears,
+.touch-layout-preview button{touch-action:none;cursor:grab}
+.touch-layout-preview :focus-visible{outline:2px solid #8bb8ff;outline-offset:2px}
+.touch-layout-preview .steering-pad{width:min(calc(148px * var(--touch-steering-width)),45%)}

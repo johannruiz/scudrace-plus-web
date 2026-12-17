@@ -25,6 +25,7 @@ import { startRumbleLog } from './rumble-log.js';
 import { createWheelControls } from './d1/wheel-controls.js';
 import { mountFfbHelper } from './ffb-helper-ui.js';
 import { createTouchControls } from './d1/touch.js';
+import { createTouchLayout } from './d1/touch-layout.js';
 import { mountMenuGamepad } from './d1/menu-gamepad.js';
 import { createGamepadHome } from './d1/gamepad-home.js';
 import { protectTouchSurface } from './d1/touch-guard.js';
@@ -100,6 +101,7 @@ window.addEventListener('gamepaddisconnected', () => rumble.disconnect());
 const controllerControls = createControllerControls($('controllerControls'), { storage, reservedIds: () => wheelControls.reservedIds(), wheelPad: () => wheelControls.feedbackPad() });
 const keyboardControls = createKeyboardControls($('keyboardControls'), { held, storage, settings, mobile, onSetting: changeSetting });
 if (mobile) $('inputTabLabel').textContent = 'Touch controls';
+const touchLayout = mobile ? createTouchLayout($('keyboardControls'), $('touchControls'), storage) : null;
 const touch = createTouchControls($('touchControls'), {
   isRunning: () => running && $('overlay').hidden,
   shift: amount => controls.shift(amount), menu: () => openMenu(), sound: () => toggleSound(),
@@ -158,6 +160,7 @@ function syncSettings() {
   keyboardControls.sync();
   $('touchControls').style.setProperty('--touch-button-scale', settings.touchButtonScale);
   $('touchControls').style.setProperty('--touch-steering-width', settings.touchSteeringWidth);
+  touchLayout?.sync();
 }
 function changeSetting(key, value) { settings[key] = value; syncSettings(); saveSettings(storage, settings); }
 for (const [key, id] of SLIDERS) $(id).addEventListener('input', e => changeSetting(key, Number(e.target.value) / 100));
