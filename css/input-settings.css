@@ -59,12 +59,29 @@ html.mobile-gestures #inputPanel #keyboardControls{height:auto;min-height:0;touc
 #touchControls.touch-layout-editing :is(.touch-top,.touch-service,.rotate-hint){visibility:hidden}
 /* The live editor replaces the legacy global size sliders and preview. */
 html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-intro){display:none}
-#touchControls .touch-layout-options:not([hidden]){display:grid;gap:4px;flex-basis:100%;
-  justify-items:center;opacity:1;transition:opacity 160ms ease}
+/* Anchor the inspector to the actual control; fade the card, tail and buttons together. */
+#touchControls .touch-layout-options:not([hidden]){
+  position:absolute;z-index:9;box-sizing:border-box;width:max-content;
+  max-width:min(300px,calc(100% - 16px));display:grid;justify-items:center;gap:4px;
+  padding:7px 9px;border:2px solid #27344a;border-radius:12px;background:#f4f8fc;
+  color:#182337;font:600 12px/1.3 Arial,sans-serif;pointer-events:auto;
+  opacity:1;transition:opacity 160ms ease;
+}
+#touchControls .touch-layout-options::after{
+  content:"";position:absolute;left:var(--bubble-tail,50%);width:10px;height:10px;
+  background:#f4f8fc;border:solid #27344a;border-width:0 2px 2px 0;
+  transform:translateX(-50%) rotate(45deg);pointer-events:none;
+}
+#touchControls .touch-layout-options[data-side="above"]::after{bottom:-7px}
+#touchControls .touch-layout-options[data-side="below"]::after{top:-7px;transform:translateX(-50%) rotate(225deg)}
 #touchControls .touch-layout-options.is-moving{opacity:0;pointer-events:none}
-#touchControls [data-options]{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px}
+#touchControls .touch-layout-options.is-moving *{pointer-events:none}
+#touchControls [data-options]{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
 #touchControls .touch-layout-option:not([hidden]){display:flex;align-items:center;gap:4px}
-#touchControls .touch-layout-option button{padding:0 6px;min-width:44px}
+#touchControls .touch-layout-options button{
+  padding:3px 6px;min-width:44px;min-height:44px;opacity:1;
+  color:#182337;background:#e4edf8;border:1px solid #9aacc4;
+}
 #touchControls.touch-layout-editing .touch-layout-selected{outline:2px solid #fff;outline-offset:3px}
 @media(prefers-reduced-motion:reduce){#touchControls .touch-layout-options:not([hidden]){transition:none}}
 

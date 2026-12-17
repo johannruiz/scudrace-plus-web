@@ -63,19 +63,23 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   bar.innerHTML = `<button type="button" data-save>Save</button>
     <button type="button" data-cancel>Cancel</button>
     <button type="button" data-reset>Reset positions</button>
-    <span role="status"></span>
-    <div class="touch-layout-options" hidden>
-      <strong data-selected></strong>
-      <div data-options></div>
-      <button type="button" data-reset-one>Reset control</button>
-    </div>`;
+    <span role="status"></span>`;
   live.append(bar);
   const status = bar.querySelector('[role="status"]');
   const save = bar.querySelector('[data-save]');
 
-  const options = bar.querySelector('.touch-layout-options');
-  const label = bar.querySelector('[data-selected]');
-  const fields = bar.querySelector('[data-options]');
+  const options = document.createElement('div');
+  options.className = 'touch-layout-options';
+  options.hidden = true;
+  options.setAttribute('role', 'group');
+  options.setAttribute('aria-label', 'Selected control settings');
+  options.innerHTML = `<strong data-selected></strong>
+    <div data-options></div>
+    <button type="button" data-reset-one>Reset control</button>`;
+  live.append(options);
+  const label = options.querySelector('[data-selected]');
+  const fields = options.querySelector('[data-options]');
+  const editorUI = target => bar.contains(target) || options.contains(target);
   const rows = new Map();
   const entry = id => (draft[id] ??= {});
   const defaultWidth = () => Math.round((Number(live.style.getPropertyValue('--touch-steering-width')) || 1.15) * 100);
@@ -111,11 +115,35 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     selected = id;
     if (id) nodes[id].classList.add('touch-layout-selected');
     renderOptions();
+    positionOptions();
   }
-  bindTouchActivation(bar.querySelector('[data-reset-one]'), () => {
+  bindTouchActivation(options.querySelector('[data-reset-one]'), () => {
     if (!draft || !selected || fingers.size) return;
     delete draft[selected]; renderOptions(); sync();
   });
+
+  function positionOptions() {
+    if (!selected || options.hidden) return;
+    const area = live.getBoundingClientRect();
+    const target = nodes[selected].getBoundingClientRect();
+    if (!area.width || !area.height) return;
+    const width = options.offsetWidth, height = options.offsetHeight;
+    const gap = 12, margin = 8;
+    const center = target.left + target.width / 2 - area.left;
+    const top = target.top - area.top, bottom = target.bottom - area.top;
+    const toolbarBottom = Math.max(margin, bar.getBoundingClientRect().bottom - area.top + 6);
+    const above = top - gap - height;
+    const below = bottom + gap;
+    const maxY = Math.max(margin, area.height - height - margin);
+    const maxX = Math.max(margin, area.width - width - margin);
+    const useAbove = above >= toolbarBottom || (below > maxY && top - toolbarBottom >= area.height - bottom);
+    const x = clamp(center - width / 2, margin, maxX);
+    const y = clamp(useAbove ? above : below, Math.min(toolbarBottom, maxY), maxY);
+    options.style.left = `${x}px`;
+    options.style.top = `${y}px`;
+    options.style.setProperty('--bubble-tail', `${clamp(center - x, 12, Math.max(12, width - 12))}px`);
+    options.dataset.side = useAbove ? 'above' : 'below';
+  }
 
   function place() {
     const bounds = live.getBoundingClientRect();
@@ -142,6 +170,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
       const y = fitCenter(point.y, bounds.height, box.height, 6);
       node.style.translate = `${(bounds.left + x - box.left - box.width / 2) / parentScale}px ${(bounds.top + y - box.top - box.height / 2) / parentScale}px`;
     }
+    positionOptions();
   }
   function sync() {
     if (frame !== null) return;
@@ -169,7 +198,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     gesture = second ? { span: Math.max(12, distance(first, second)), size: value(selected, 'size'), x, y }
       : { start: first, dx: x - first.x, dy: y - first.y, moving: false };
-    fade(Boolean(second));
+    if (second) fade(true);
   }
   function finish(commit) {
     if (!draft) return;
@@ -220,7 +249,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
 
   // Intercept the real controls before their normal game handlers see the gesture.
   live.addEventListener('pointerdown', event => {
-    if (!draft || bar.contains(event.target)) return;
+    if (!draft || editorUI(event.target)) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (event.button !== 0 || fingers.size >= 2) return;
     if (!fingers.size) {
@@ -234,7 +263,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     place(); rebase();
   }, true);
   live.addEventListener('pointermove', event => {
-    if (!draft || bar.contains(event.target)) return;
+    if (!draft || editorUI(event.target)) return;
     event.stopImmediatePropagation();
     if (!gesture || !fingers.has(event.pointerId)) return;
     const point = { x: event.clientX, y: event.clientY };
@@ -252,7 +281,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   }, true);
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     live.addEventListener(type, event => {
-      if (!draft || bar.contains(event.target)) return;
+      if (!draft || editorUI(event.target)) return;
       event.stopImmediatePropagation();
       if (!fingers.delete(event.pointerId)) return;
       if (live.hasPointerCapture(event.pointerId)) live.releasePointerCapture(event.pointerId);
@@ -260,7 +289,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     }, true);
   }
   live.addEventListener('click', event => {
-    if (draft && !bar.contains(event.target)) {
+    if (draft && !editorUI(event.target)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
