@@ -50,6 +50,12 @@ export function createTouchTilt(panel) {
     <p><label><input data-invert type="checkbox"> Invert steering</label></p>
     <p role="status" data-status>Tilt steering is off.</p>`;
   const uiPermissionHelp = card.querySelector('details');
+  card.insertAdjacentHTML('beforeend', `<fieldset><legend>Dynamic HUD rotation (experimental)</legend>
+    <label><input type="checkbox" data-hud> Dynamic HUD rotation</label>
+    <p><label>Rotation intensity <input type="range" data-hud-int min="0" max="100" value="100"> <output data-hud-int-out>100%</output></label></p>
+    <p><label>Maximum HUD rotation <input type="range" data-hud-max min="5" max="80" value="35"> <output data-hud-max-out>35&deg;</output></label></p>
+    <label><input type="checkbox" data-hud-scene> Rotate 3D scene</label>
+  </fieldset>`);
   panel.append(card);
   const get = name => card.querySelector(`[data-${name}]`);
   const enable = get('enable'), calibrate = get('center'), status = get('status');
@@ -212,7 +218,16 @@ export function createTouchTilt(panel) {
   for (const [name, slider] of [['range', range], ['deadzone', deadZone]]) {
     slider.addEventListener('input', () => { get(`${name}-value`).textContent = `${slider.value}\u00b0`; previewSteering(); });
   }
-  return { read() {
+  const hud = get('hud'), hudInt = get('hud-int'), hudMax = get('hud-max');
+  for (const [input, output, suffix] of [[hudInt, get('hud-int-out'), '%'], [hudMax, get('hud-max-out'), String.fromCharCode(176)]]) {
+    input.addEventListener('input', () => { output.textContent = input.value + suffix; });
+  }
+  return { hudRotation() {
+    if (!hud.checked || !enabled || capture || document.hidden || center === null || sample === null || performance.now() - sampleAt > FRESH_MS) return null;
+    const delta = ((sample - center + 540) % 360) - 180;
+    const limit = Number(hudMax.value);
+    return { angle: clamp(-delta * Number(hudInt.value) / 100, -limit, limit), scene: get('hud-scene').checked };
+  }, read() {
     if (!enabled || document.hidden || capture) return 0;
     rotate();
     const now = performance.now();

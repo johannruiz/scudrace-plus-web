@@ -118,7 +118,7 @@ export class Daytona2Renderer {
       fragment: { module: comp, entryPoint: 'fs', targets: [{ format: this.format }] }, primitive: { topology: 'triangle-list' } });
     this.nearest = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    this.composeUniform = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.composeUniform = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.textureGroup = device.createBindGroup({ layout: this.r3dLayout0, entries: [{ binding: 0, resource: this.textureRam.createView() }] });
     this.secretSheet = false; this.fullTexture = false;
     this.drawData = new Float32Array(0);
@@ -463,7 +463,8 @@ export class Daytona2Renderer {
     const cu = new Float32Array([lay.viewW * lay.scale / cw, SCREEN_H * lay.scale / ch, lay.ox / cw, lay.oy / ch,
       lay.gameX0 / lay.viewW, SCREEN_W / lay.viewW, f.backExtended ? 1 : 0, f.clipHud ? 1 : 0,
       f.pictureFill || 0, 0, 0, 0, ...(this.scrollFog || [0, 0, 0, 0]),
-      fx0 / lay.viewW, sv[1] / SCREEN_H, (fx0 + fw) / lay.viewW, (sv[1] + sv[3]) / SCREEN_H]);
+      fx0 / lay.viewW, sv[1] / SCREEN_H, (fx0 + fw) / lay.viewW, (sv[1] + sv[3]) / SCREEN_H,
+      this.hudAngle || 0, this.sceneAngle || 0, lay.viewW / SCREEN_H, 0]);
     device.queue.writeBuffer(this.composeUniform, 0, cu);
     const rt1 = performance.now(), swap = this.context.getCurrentTexture(), rt2 = performance.now();
     const cp = encoder.beginRenderPass({ colorAttachments: [{ view: swap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });

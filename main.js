@@ -128,6 +128,23 @@ const touch = createTouchControls($('touchControls'), {
 });
 // Optional input is not part of the engine's startup dependency graph.
 let touchTilt = null;
+// Visual rotation is independent of the steering axis and calibration.
+let hudAngle = 0, hudTime = 0;
+function updateDynamicHud(now) {
+  const active = running && $('overlay').hidden && !touchLayout?.editing;
+  const config = active ? touchTilt?.hudRotation() : null;
+  const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
+  hudTime = now;
+  hudAngle = config ? hudAngle + (config.angle - hudAngle) * (1 - Math.exp(-dt / 100)) : 0;
+  if (renderer) {
+    renderer.hudAngle = hudAngle * Math.PI / 180;
+    renderer.sceneAngle = config?.scene ? renderer.hudAngle : 0;
+  }
+  document.documentElement.style.setProperty('--dynamic-hud-angle', `${hudAngle}deg`);
+  requestAnimationFrame(updateDynamicHud);
+}
+requestAnimationFrame(updateDynamicHud);
+
 if (mobile) {
   void import('./d1/touch-tilt.js').then(({ createTouchTilt }) => {
     touchTilt = createTouchTilt($('keyboardControls'));

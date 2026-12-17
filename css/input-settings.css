@@ -107,3 +107,8 @@ html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-i
   border-radius:8px;background:#4b9dff;overflow:hidden}
 .tilt-meter::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff}
 .tilt-meter-marker{position:absolute;left:50%;top:0;bottom:0;width:5px;background:#000;transform:translateX(-50%)}
+
+/* Dynamic HUD: independent rotation preserves layout transforms. */
+#touchControls button, #touchGear, #soundBtn, #fullscreenBtn {
+  rotate: var(--dynamic-hud-angle, 0deg);
+}
