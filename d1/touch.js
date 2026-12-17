@@ -66,7 +66,7 @@ export function createTouchControls(root, {isRunning, shift, menu, settings, sou
   const clear=()=>{pointers.clear();steeringPointer=null;steering=0;throttlePointer=null;throttle=0;paintThrottle();showLaunch();knob.style.transform='';root.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));};
   window.addEventListener('blur',clear);
   window.addEventListener('resize',clear);
-  return {clear,updateLaunch(scene,seconds){launchEnabled=launchWindow.update(scene,seconds);if(![20,21,22].includes(scene)){throttlePointer=null;throttle=0;paintThrottle();}else if(!launchEnabled&&throttlePointer===null&&throttle){throttle=0;paintThrottle();}showLaunch();},read(){
+  return {clear,get steeringHeld(){return steeringPointer!==null;},updateLaunch(scene,seconds){launchEnabled=launchWindow.update(scene,seconds);if(![20,21,22].includes(scene)){throttlePointer=null;throttle=0;paintThrottle();}else if(!launchEnabled&&throttlePointer===null&&throttle){throttle=0;paintThrottle();}showLaunch();},read(){
     const actions=new Set(pointers.values());
     let buttons=0;
     if(actions.has('coin'))buttons|=1;

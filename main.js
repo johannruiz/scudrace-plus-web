@@ -126,7 +126,24 @@ const touch = createTouchControls($('touchControls'), {
   shift: amount => controls.shift(amount), menu: () => openMenu(), sound: () => toggleSound(),
   settings: () => { const p = $('touchControls').querySelector('.touch-service'); p.hidden = !p.hidden; },
 });
-const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch, settings,
+// Optional input is not part of the engine's startup dependency graph.
+let touchTilt = null;
+if (mobile) {
+  void import('./d1/touch-tilt.js').then(({ createTouchTilt }) => {
+    touchTilt = createTouchTilt($('keyboardControls'));
+  }).catch(error => console.warn('Tilt steering unavailable:', error));
+}
+const drivingTouch = mobile ? {
+  clear: touch.clear,
+  updateLaunch: touch.updateLaunch,
+  read() {
+    const state = touch.read();
+    // A held steering pad wins even when the thumb is centered.
+    if (!touchTilt || touch.steeringHeld || !running || !$('overlay').hidden || touchLayout?.editing) return state;
+    return { ...state, steer: touchTilt.read() };
+  },
+} : touch;
+const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch: drivingTouch, settings,
   blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
 protectTouchSurface(document.querySelector('.arcade'), { mobile });
 html.classList.toggle('touch-device', navigator.maxTouchPoints > 0 || matchMedia('(any-pointer:coarse)').matches);
@@ -273,16 +290,43 @@ function syncFullscreenButtons() {
   }
 }
 
-async function toggleFullscreen() {
-  if (!fullscreenAvailable) return;
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await html.requestFullscreen({ navigationUI: 'hide' });
-  } catch (error) {
-    console.warn('Could not toggle fullscreen:', error);
-  }
+const fullscreenOrientation = window.screen.orientation;
+let landscapeRequested = false;
+let fullscreenTransition = false;
+
+function releaseFullscreenOrientation() {
+  if (!landscapeRequested) return;
+  landscapeRequested = false;
+  try { fullscreenOrientation?.unlock?.(); } catch { /* Already unlocked by the browser. */ }
 }
 
+function onFullscreenChange() {
+  if (!document.fullscreenElement) releaseFullscreenOrientation();
+  syncFullscreenButtons();
+}
+
+async function toggleFullscreen() {
+  if (!fullscreenAvailable || fullscreenTransition) return;
+  fullscreenTransition = true;
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      releaseFullscreenOrientation();
+      return;
+    }
+    await html.requestFullscreen({ navigationUI: 'hide' });
+    if (!mobile || document.fullscreenElement !== html || typeof fullscreenOrientation?.lock !== 'function') return;
+    try {
+      landscapeRequested = true;
+      // Either landscape side is allowed when supported by the browser and OS.
+      void fullscreenOrientation.lock('landscape').catch(() => {});
+    } catch { /* Keep fullscreen even if the orientation request fails. */ }
+  } catch (error) {
+    console.warn('Could not toggle fullscreen:', error);
+  } finally {
+    fullscreenTransition = false;
+  }
+}
 fullscreenButton.disabled = !fullscreenAvailable;
 touchFullscreenButton.hidden = !fullscreenAvailable;
 fullscreenButton.addEventListener('click', toggleFullscreen);
@@ -301,7 +345,7 @@ touchFullscreenButton.addEventListener('click', event => {
       (event.detail > 0 && !event.pointerType && performance.now() - lastTouchRelease < 800)) return;
   void toggleFullscreen();
 });
-document.addEventListener('fullscreenchange', syncFullscreenButtons);
+document.addEventListener('fullscreenchange', onFullscreenChange);
 syncFullscreenButtons();
 // Sound buttons (corner and touch): the icon shows the state, as in Daytona USA Web (2026-11-12).
 function updateSoundControls() {
