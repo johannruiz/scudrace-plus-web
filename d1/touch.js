@@ -21,10 +21,11 @@ export function createTouchControls(root, {isRunning, shift, menu, settings, sou
   const knob=root.querySelector('.steering-knob');
   function move(e){
     const box=pad.getBoundingClientRect();
-    const travel=Math.max(1,box.width/2-knob.getBoundingClientRect().width/2-14);
+    const scale=box.width/Math.max(1,pad.offsetWidth)||1;
+    const travel=Math.max(1,box.width/2-knob.getBoundingClientRect().width/2-14*scale);
     const value=Math.max(-1,Math.min(1,(e.clientX-box.left-box.width/2)/travel));
     steering=Math.abs(value)<.08?0:Math.round(value*100);
-    knob.style.transform=`translateX(${steering/100*travel}px)`;
+    knob.style.transform=`translateX(${steering/100*travel/scale}px)`;
   }
   function release(e){
     const action=pointers.get(e.pointerId);pointers.delete(e.pointerId);

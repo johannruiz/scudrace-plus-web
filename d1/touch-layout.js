@@ -6,16 +6,29 @@ const TARGETS = {
   brake: ['[data-action="brake"]', 'Brake'],
   gas: ['[data-action="gas"]', 'Accelerator'],
   gears: ['.touch-gears', 'Gear controls'],
+  down: ['[data-action="down"]', 'Shift down'],
+  up: ['[data-action="up"]', 'Shift up'],
 };
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+const defaults = id => ({ size: 100, opacity: ['gas', 'brake', 'up', 'down'].includes(id) ? 58 : 100 });
+const percent = (n, low, high, fallback) => Number.isFinite(n) ? Math.round(clamp(n, low, high)) : fallback;
 
 export function sanitizeLayout(value) {
   const layout = {};
   for (const id of Object.keys(TARGETS)) {
     const point = value?.[id];
-    if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
-      layout[id] = { x: clamp(point.x, 0, 1), y: clamp(point.y, 0, 1) };
+    if (!point || typeof point !== 'object') continue;
+    const base = defaults(id);
+    const entry = {};
+    if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      entry.x = clamp(point.x, 0, 1);
+      entry.y = clamp(point.y, 0, 1);
     }
+    if (Number.isFinite(point.size)) entry.size = percent(point.size, 70, 160, base.size);
+    if (Number.isFinite(point.opacity)) entry.opacity = percent(point.opacity, 20, 100, base.opacity);
+    if (id === 'steering' && Number.isFinite(point.width)) entry.width = percent(point.width, 100, 165, 115);
+    if (Object.keys(entry).length) layout[id] = entry;
   }
   return layout;
 }
@@ -29,7 +42,8 @@ export function fitCenter(fraction, size, controlSize, margin = 0) {
 export function createTouchLayout(panel, live, storage, { enter, exit }) {
   let saved = {};
   try { saved = sanitizeLayout(JSON.parse(storage.getItem(KEY))); } catch {}
-  let draft = null, drag = null, frame = null;
+  let draft = null, gesture = null, frame = null, selected = null;
+  const fingers = new Map();
   const nodes = Object.fromEntries(Object.entries(TARGETS)
     .map(([id, [selector]]) => [id, live.querySelector(selector)]));
   const section = document.createElement('section');
@@ -49,27 +63,85 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   bar.innerHTML = `<button type="button" data-save>Save</button>
     <button type="button" data-cancel>Cancel</button>
     <button type="button" data-reset>Reset positions</button>
-    <span role="status"></span>`;
+    <span role="status"></span>
+    <div class="touch-layout-options" hidden>
+      <strong data-selected></strong>
+      <div data-options></div>
+      <button type="button" data-reset-one>Reset control</button>
+    </div>`;
   live.append(bar);
   const status = bar.querySelector('[role="status"]');
   const save = bar.querySelector('[data-save]');
 
+  const options = bar.querySelector('.touch-layout-options');
+  const label = bar.querySelector('[data-selected]');
+  const fields = bar.querySelector('[data-options]');
+  const rows = new Map();
+  const entry = id => (draft[id] ??= {});
+  const defaultWidth = () => Math.round((Number(live.style.getPropertyValue('--touch-steering-width')) || 1.15) * 100);
+  const limits = { size: [70, 160], opacity: [20, 100], width: [100, 165] };
+  const value = (id, key) => draft?.[id]?.[key] ?? (key === 'width' ? defaultWidth() : defaults(id)[key]);
+  for (const [key, title] of [['size', 'Size'], ['opacity', 'Opacity'], ['width', 'Steering pad width']]) {
+    const row = document.createElement('div');
+    row.className = 'touch-layout-option';
+    row.innerHTML = `<span>${title} <output></output></span><button type="button" aria-label="Decrease ${title}">−</button><button type="button" aria-label="Increase ${title}">+</button>`;
+    const output = row.querySelector('output');
+    row.querySelectorAll('button').forEach((button, index) => bindTouchActivation(button, () => {
+      if (!draft || !selected || fingers.size) return;
+      entry(selected)[key] = percent(value(selected, key) + (index ? 5 : -5), ...limits[key], value(selected, key));
+      renderOptions(); sync();
+    }));
+    rows.set(key, { row, output }); fields.append(row);
+  }
+  function renderOptions() {
+    options.hidden = !selected;
+    if (!selected) return;
+    label.textContent = TARGETS[selected][1];
+    for (const [key, { row, output }] of rows) {
+      row.hidden = key === 'width' && selected !== 'steering';
+      if (!row.hidden) output.textContent = `${value(selected, key)}%`;
+    }
+  }
+  function fade(hide) {
+    options.classList.toggle('is-moving', hide);
+    options.inert = hide;
+  }
+  function select(id) {
+    if (selected) nodes[selected].classList.remove('touch-layout-selected');
+    selected = id;
+    if (id) nodes[id].classList.add('touch-layout-selected');
+    renderOptions();
+  }
+  bindTouchActivation(bar.querySelector('[data-reset-one]'), () => {
+    if (!draft || !selected || fingers.size) return;
+    delete draft[selected]; renderOptions(); sync();
+  });
+
   function place() {
     const bounds = live.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    // Measure the default positions before applying the saved or draft offsets.
-    for (const node of Object.values(nodes)) node.style.removeProperty('translate');
-    const placements = Object.entries(draft ?? saved).map(([id, point]) => {
-      const node = nodes[id], box = node.getBoundingClientRect();
-      const parent = node.parentElement;
-      const scale = id === 'gas' || id === 'brake'
+    const layout = draft ?? saved;
+    for (const [id, node] of Object.entries(nodes)) {
+      const point = layout[id];
+      node.style.removeProperty('translate');
+      node.style.scale = point?.size == null ? '' : String(point.size / 100);
+      node.style.opacity = point?.opacity == null ? '' : String(point.opacity / 100);
+      if (id === 'steering') {
+        if (point?.width == null) node.style.removeProperty('--touch-steering-width');
+        else node.style.setProperty('--touch-steering-width', String(point.width / 100));
+      }
+    }
+    // Position the gear group before its children, preserving older saved layouts.
+    for (const id of ['steering', 'gas', 'brake', 'gears', 'down', 'up']) {
+      const point = layout[id];
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) continue;
+      const node = nodes[id], box = node.getBoundingClientRect(), parent = node.parentElement;
+      const parentScale = ['gas', 'brake', 'up', 'down'].includes(id)
         ? parent.getBoundingClientRect().width / (parent.offsetWidth || 1) || 1 : 1;
       const x = fitCenter(point.x, bounds.width, box.width, 6);
       const y = fitCenter(point.y, bounds.height, box.height, 6);
-      return [node, (bounds.left + x - box.left - box.width / 2) / scale,
-        (bounds.top + y - box.top - box.height / 2) / scale];
-    });
-    for (const [node, x, y] of placements) node.style.translate = `${x}px ${y}px`;
+      node.style.translate = `${(bounds.left + x - box.left - box.width / 2) / parentScale}px ${(bounds.top + y - box.top - box.height / 2) / parentScale}px`;
+    }
   }
   function sync() {
     if (frame !== null) return;
@@ -78,15 +150,26 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   function move(id, x, y) {
     const bounds = live.getBoundingClientRect();
     if (!draft || !bounds.width || !bounds.height) return;
-    draft[id] = { x: clamp((x - bounds.left) / bounds.width, 0, 1),
-      y: clamp((y - bounds.top) / bounds.height, 0, 1) };
+    Object.assign(entry(id), { x: clamp((x - bounds.left) / bounds.width, 0, 1),
+      y: clamp((y - bounds.top) / bounds.height, 0, 1) });
     sync();
   }
   function release() {
-    if (!drag) return;
-    const { node, pointer } = drag;
-    drag = null;
-    if (node.hasPointerCapture(pointer)) node.releasePointerCapture(pointer);
+    const pointers = [...fingers.keys()];
+    fingers.clear(); gesture = null; fade(false);
+    for (const pointer of pointers) {
+      if (live.hasPointerCapture(pointer)) live.releasePointerCapture(pointer);
+    }
+  }
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function rebase() {
+    const [first, second] = fingers.values();
+    if (!first) { gesture = null; fade(false); return; }
+    const box = nodes[selected].getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    gesture = second ? { span: Math.max(12, distance(first, second)), size: value(selected, 'size'), x, y }
+      : { start: first, dx: x - first.x, dy: y - first.y, moving: false };
+    fade(Boolean(second));
   }
   function finish(commit) {
     if (!draft) return;
@@ -103,6 +186,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     }
     release();
     draft = null;
+    select(null);
     live.classList.remove('touch-layout-editing');
     bar.hidden = true;
     place();
@@ -119,7 +203,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     draft = sanitizeLayout(saved);
     live.classList.add('touch-layout-editing');
     bar.hidden = false;
-    status.textContent = 'Drag the controls, then select Save.';
+    status.textContent = 'Tap to select, drag to move, or pinch to resize.';
     place();
     save.focus({ preventScroll: true });
   });
@@ -129,6 +213,7 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
     if (!draft) return;
     release();
     draft = {};
+    select(null);
     sync();
     status.textContent = 'Default positions previewed. Select Save to keep them.';
   });
@@ -136,27 +221,42 @@ export function createTouchLayout(panel, live, storage, { enter, exit }) {
   // Intercept the real controls before their normal game handlers see the gesture.
   live.addEventListener('pointerdown', event => {
     if (!draft || bar.contains(event.target)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (drag || event.button !== 0) return;
-    const target = Object.entries(nodes).find(([, node]) => node.contains(event.target));
-    if (!target) return;
-    const [id, node] = target, box = node.getBoundingClientRect();
-    node.setPointerCapture(event.pointerId);
-    drag = { id, node, pointer: event.pointerId,
-      dx: box.left + box.width / 2 - event.clientX,
-      dy: box.top + box.height / 2 - event.clientY };
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (event.button !== 0 || fingers.size >= 2) return;
+    if (!fingers.size) {
+      const id = ['steering', 'gas', 'brake', 'down', 'up', 'gears']
+        .find(key => nodes[key].contains(event.target));
+      if (!id) { select(null); return; }
+      select(id);
+    }
+    live.setPointerCapture(event.pointerId);
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    place(); rebase();
   }, true);
   live.addEventListener('pointermove', event => {
     if (!draft || bar.contains(event.target)) return;
     event.stopImmediatePropagation();
-    if (drag?.pointer === event.pointerId) move(drag.id, event.clientX + drag.dx, event.clientY + drag.dy);
+    if (!gesture || !fingers.has(event.pointerId)) return;
+    const point = { x: event.clientX, y: event.clientY };
+    fingers.set(event.pointerId, point);
+    if (fingers.size === 2) {
+      const [a, b] = fingers.values();
+      entry(selected).size = percent(gesture.size * distance(a, b) / gesture.span, 70, 160, 100);
+      move(selected, gesture.x, gesture.y);
+      renderOptions();
+    } else if (gesture.moving || distance(point, gesture.start) >= 6) {
+      gesture.moving = true;
+      fade(true);
+      move(selected, point.x + gesture.dx, point.y + gesture.dy);
+    }
   }, true);
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     live.addEventListener(type, event => {
       if (!draft || bar.contains(event.target)) return;
       event.stopImmediatePropagation();
-      if (drag?.pointer === event.pointerId) release();
+      if (!fingers.delete(event.pointerId)) return;
+      if (live.hasPointerCapture(event.pointerId)) live.releasePointerCapture(event.pointerId);
+      place(); rebase();
     }, true);
   }
   live.addEventListener('click', event => {

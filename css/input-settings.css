@@ -57,6 +57,16 @@ html.mobile-gestures #inputPanel #keyboardControls{height:auto;min-height:0;touc
 #touchControls .touch-layout-bar [data-save]{background:#2055ad;color:#fff}
 #touchControls .touch-layout-bar [role="status"]{flex-basis:100%;text-align:center}
 #touchControls.touch-layout-editing :is(.touch-top,.touch-service,.rotate-hint){visibility:hidden}
+/* The live editor replaces the legacy global size sliders and preview. */
+html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-intro){display:none}
+#touchControls .touch-layout-options:not([hidden]){display:grid;gap:4px;flex-basis:100%;
+  justify-items:center;opacity:1;transition:opacity 160ms ease}
+#touchControls .touch-layout-options.is-moving{opacity:0;pointer-events:none}
+#touchControls [data-options]{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px}
+#touchControls .touch-layout-option:not([hidden]){display:flex;align-items:center;gap:4px}
+#touchControls .touch-layout-option button{padding:0 6px;min-width:44px}
+#touchControls.touch-layout-editing .touch-layout-selected{outline:2px solid #fff;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){#touchControls .touch-layout-options:not([hidden]){transition:none}}
 
 /* Keep the extra touch toolbar button reachable on narrow portrait screens. */
 .touch-controls .touch-top #touchFullscreenBtn{font-size:calc(18px * var(--touch-button-scale))}
