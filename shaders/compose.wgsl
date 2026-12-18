@@ -14,6 +14,8 @@ struct Compose {
   scroll_rect: vec4<f32>,                // x0, y0, x1, y1 in view fractions
   rotation: vec4<f32>, // HUD radians, scene radians, view aspect, reserved
   overscan: vec4<f32>,
+  hud_coeff: vec4<f32>, // cosine, sine, scale, reserved
+  scene_coeff: vec4<f32>, // cosine, sine, reserved, reserved
 };
 @group(0) @binding(0) var scene3d: texture_2d<f32>;
 @group(0) @binding(1) var front_tex: texture_2d<f32>;
@@ -31,9 +33,9 @@ struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>
 const SIZE_X = 496.0; const BACK_MARGIN = 200.0; const BACK_X = 896.0;
 
 // Inverse sampling in physical pixel proportions, not normalized square UVs.
-fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
+fn rotate_uv(uv: vec2<f32>, coeff: vec2<f32>, aspect: f32, zoom: f32) -> vec2<f32> {
   let d = (uv - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0) / zoom;
-  let c = cos(angle); let s = sin(angle);
+  let c = coeff.x; let s = coeff.y;
   return vec2<f32>(c*d.x + s*d.y, -s*d.x + c*d.y) / vec2<f32>(aspect, 1.0) + vec2<f32>(0.5);
 }
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
@@ -44,7 +46,7 @@ fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
   let aspect = pc.rotation.z;
   // Preserve original scene scale at every rotation angle.
   var world = p;
-  if (abs(a) > 0.00001) { world = rotate_uv(p, a, aspect, 1.0); }
+  if (abs(a) > 0.00001) { world = rotate_uv(p, pc.scene_coeff.xy, aspect, 1.0); }
   world = (world - vec2<f32>(0.5)) / pc.overscan.xy + vec2<f32>(0.5);
   var s = textureSampleLevel(scene3d, linear3d, clamp(world, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
   // Do not stretch edge pixels into uncovered corners.
@@ -65,11 +67,9 @@ fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
   var hq = q;
   var hud_inside = inside_43;
   if (pc.flags.y > 0.5 && abs(pc.rotation.x) > 0.00001) {
-    let ha = pc.rotation.x;
     let hAspect = aspect * pc.layer2d.y;
-    let fit = max(abs(cos(ha)) + abs(sin(ha))/hAspect, abs(cos(ha)) + abs(sin(ha))*hAspect);
-    // Retain only 20% of the original scale compensation; edges may clip.
-    hq = rotate_uv(vec2<f32>((p.x - pc.layer2d.x)/pc.layer2d.y, p.y), ha, hAspect, mix(1.0, 1.0/fit, 0.2));
+    // Same V1.6 compensation, evaluated once on the CPU.
+    hq = rotate_uv(vec2<f32>((p.x - pc.layer2d.x)/pc.layer2d.y, p.y), pc.hud_coeff.xy, hAspect, pc.hud_coeff.z);
     hud_inside = all(hq >= vec2<f32>(0.0)) && all(hq <= vec2<f32>(1.0));
   }
   let front_s = textureSampleLevel(front_tex, nearest, clamp(hq, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);

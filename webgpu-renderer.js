@@ -118,7 +118,7 @@ export class Daytona2Renderer {
       fragment: { module: comp, entryPoint: 'fs', targets: [{ format: this.format }] }, primitive: { topology: 'triangle-list' } });
     this.nearest = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    this.composeUniform = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.composeUniform = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.textureGroup = device.createBindGroup({ layout: this.r3dLayout0, entries: [{ binding: 0, resource: this.textureRam.createView() }] });
     this.secretSheet = false; this.fullTexture = false;
     this.drawData = new Float32Array(0);
@@ -493,12 +493,18 @@ export class Daytona2Renderer {
       pass.setBindGroup(0, this.textureGroup);
       const pipes = this.gpuMode ? this.pullPipelines : { opaque: this.opaque, depth: this.transDepth, trans: this.translucent };
       // Opaque draws of the group first, then translucent (depth prepass, blend), as record_world.
+      let lastPipeline = null, lastView = null, lastScissor = null;
       for (const wanted of [0, 1]) {
         for (let j = i; j < draws.length && draws[j].v.priority === priority; j++) {
           const d = draws[j]; if (d.pass !== wanted) continue;
-          pass.setPipeline(pipes[d.kind]);
-          pass.setViewport(d.view[0], d.view[1], d.view[2], d.view[3], 0, 1);
-          pass.setScissorRect(d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
+          const pipeline = pipes[d.kind];
+          if (pipeline !== lastPipeline) { pass.setPipeline(pipeline); lastPipeline = pipeline; }
+          if (!lastView || d.view[0] !== lastView[0] || d.view[1] !== lastView[1] || d.view[2] !== lastView[2] || d.view[3] !== lastView[3]) {
+            pass.setViewport(d.view[0], d.view[1], d.view[2], d.view[3], 0, 1); lastView = d.view;
+          }
+          if (!lastScissor || d.scissor[0] !== lastScissor[0] || d.scissor[1] !== lastScissor[1] || d.scissor[2] !== lastScissor[2] || d.scissor[3] !== lastScissor[3]) {
+            pass.setScissorRect(d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]); lastScissor = d.scissor;
+          }
           pass.setBindGroup(1, this.drawGroup, [j * DRAW_STRIDE]);
           pass.draw(d.count, 1, d.first, 0);
         }
@@ -509,11 +515,19 @@ export class Daytona2Renderer {
     // Compose onto the canvas.
     const f = this.flags || {}, sv = this.scrollVp || [0, 0, 0, 0];
     const fx0 = f.scrollFull ? 0 : sv[0] + lay.gameX0, fw = f.scrollFull ? lay.viewW : sv[2];
-    const cu = new Float32Array([lay.viewW * lay.scale / cw, SCREEN_H * lay.scale / ch, lay.ox / cw, lay.oy / ch,
+    // Compute uniform rotation coefficients once per composed frame, not per pixel.
+    const ha = this.hudAngle || 0, sa = this.sceneAngle || 0;
+    const hc = Math.cos(ha), hs = Math.sin(ha);
+    const hAspect = (lay.viewW / SCREEN_H) * (SCREEN_W / lay.viewW);
+    const fit = Math.max(Math.abs(hc) + Math.abs(hs)/hAspect, Math.abs(hc) + Math.abs(hs)*hAspect);
+    const hudZoom = 1 + (1/fit - 1)*0.2;
+    const cu = this.composeData || (this.composeData = new Float32Array(40));
+    cu.set([lay.viewW * lay.scale / cw, SCREEN_H * lay.scale / ch, lay.ox / cw, lay.oy / ch,
       lay.gameX0 / lay.viewW, SCREEN_W / lay.viewW, f.backExtended ? 1 : 0, f.clipHud ? 1 : 0,
       f.pictureFill || 0, 0, 0, 0, ...(this.scrollFog || [0, 0, 0, 0]),
       fx0 / lay.viewW, sv[1] / SCREEN_H, (fx0 + fw) / lay.viewW, (sv[1] + sv[3]) / SCREEN_H,
-      this.hudAngle || 0, this.sceneAngle || 0, lay.viewW / SCREEN_H, 0, overX, overY, 0, 0]);
+      ha, sa, lay.viewW / SCREEN_H, 0, overX, overY, 0, 0,
+      hc, hs, hudZoom, 0, Math.cos(sa), Math.sin(sa), 0, 0]);
     device.queue.writeBuffer(this.composeUniform, 0, cu);
     const rt1 = performance.now(), swap = this.context.getCurrentTexture(), rt2 = performance.now();
     const cp = encoder.beginRenderPass({ colorAttachments: [{ view: swap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
