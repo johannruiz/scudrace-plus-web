@@ -360,22 +360,25 @@ export class Daytona2Renderer {
     // Adapt only the 3D density, not the projected size or the 2D textures.
     const now = performance.now(), dt = now - (this.drsLast || now);
     this.drsLast = now;
-    const floor = Math.max(0.5, Math.min(1, this.drsFloor || 0.65));
+    // Proactive resolution budget, independent of thermal sensor availability.
+    // Manual override wins; Classic keeps its original fixed resolution.
+    const ceiling = this.classic || this.drsTest ? 1 : this.energyProfile === 'cool' ? 0.60 : this.energyProfile === 'balanced' ? 0.75 : 1;
+    const floor = Math.min(ceiling, Math.max(0.5, Math.min(1, this.drsFloor || 0.65)));
     const mode = this.classic ? 'Classic (fixed)' : !this.drsEnabled ? 'Off' : this.drsTest ? 'Manual test' : 'Automatic';
     // The arcade runs at roughly 57.524 fields/s. Measure render cadence, not GPU time.
     if (dt > 0 && dt < 250 && !document.hidden) this.drsEMA = (this.drsEMA || dt)*0.94 + dt*0.06;
     else if (dt >= 250 || document.hidden) { this.drsEMA = 0; this.drsAdjusted = now; }
     if (mode !== this.drsMode) { this.drsMode = mode; this.drsScale = 1; this.drsAdjusted = now; }
-    if (mode === 'Off' || this.classic) this.drsScale = 1;
+    if (mode === 'Off' || this.classic) this.drsScale = ceiling;
     else if (mode === 'Manual test') this.drsScale = floor;
     else {
-      this.drsScale = Math.max(floor, this.drsScale || 1);
+      this.drsScale = Math.min(ceiling, Math.max(floor, this.drsScale || 1));
       const elapsed = now - (this.drsAdjusted || now);
       if (this.drsEMA > 18.5 && elapsed >= 1000) {
         this.drsScale = Math.max(floor, Math.round((this.drsScale - 0.05)*100)/100);
         this.drsAdjusted = now;
       } else if (this.drsEMA > 0 && this.drsEMA < 17.8 && elapsed >= 4500) {
-        this.drsScale = Math.min(1, Math.round((this.drsScale + 0.05)*100)/100);
+        this.drsScale = Math.min(ceiling, Math.round((this.drsScale + 0.05)*100)/100);
         this.drsAdjusted = now;
       }
     }

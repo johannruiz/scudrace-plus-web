@@ -238,6 +238,8 @@ if (drsAnchor) {
     <label><input type="checkbox" data-drs> Enable dynamic resolution</label>
     <p><label>Minimum resolution <input type="range" min="50" max="100" step="5" value="65" data-floor> <output data-floor-out>65%</output></label></p>
     <label><input type="checkbox" data-drs-test> Manual override (fixed internal resolution)</label>
+    <p><label>Energy saving <select data-energy><option value="off">Off</option><option value="balanced">Balanced (75% ceiling)</option><option value="cool">Cool (60% ceiling)</option></select></label></p>
+    <small>Reduces 3D pixel workload proactively, without changing game speed. Not a temperature sensor. Manual override remains authoritative.</small>
     <p data-current>Current scale: waiting for renderer</p>
     <small>Enhanced mode only. Automatic target: 57.5 rendered frames/s. Manual resolution remains the ceiling.</small>`;
   drsAnchor.closest('fieldset')?.after(drs);
@@ -245,6 +247,9 @@ if (drsAnchor) {
   const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
   const drsTestControl = drs.querySelector('[data-drs-test]');
   const drsCurrent = drs.querySelector('[data-current]');
+  const energy = drs.querySelector('[data-energy]');
+  try { const saved = localStorage.getItem('scud-energy-v1'); if (['off','balanced','cool'].includes(saved)) energy.value = saved; } catch {}
+  energy.addEventListener('change', () => { try { localStorage.setItem('scud-energy-v1', energy.value); } catch {} });
   // Store user preferences, never the adaptive controller's transient scale.
   const drsKey = 'scudplus-drs-v1';
   try {
@@ -277,6 +282,7 @@ if (drsAnchor) {
     renderer.drsEnabled = enabled.checked || drsTestControl.checked;
     renderer.drsFloor = Number(floor.value) / 100;
     renderer.drsTest = drsTestControl.checked;
+    renderer.energyProfile = energy.value;
     // Keep controls synchronized, but do not format hidden or unchanged telemetry.
     if (!drs.getClientRects().length) return;
     const stats = renderer.drsStats;
