@@ -379,10 +379,17 @@ export class Daytona2Renderer {
     const baseH = this.classic ? SCREEN_H : Math.max(1, Math.round(SCREEN_H * lay.scale * density));
     const aspect = lay.viewW / SCREEN_H;
     const limit = Math.min(80, Math.max(0, this.overscanLimit || 0)) * Math.PI / 180;
-    const ax = Math.min(limit, Math.atan(1/aspect)), ay = Math.min(limit, Math.atan(aspect));
+    // Overscan factors depend only on aspect and configured limit, not sensor angle.
+    let extent = this.dynamicOverscanExtent;
+    if (!extent || extent.aspect !== aspect || extent.limit !== limit) {
+      const ax = Math.min(limit, Math.atan(1/aspect)), ay = Math.min(limit, Math.atan(aspect));
+      extent = this.dynamicOverscanExtent = { aspect, limit,
+        x: Math.cos(ax)+Math.sin(ax)/aspect,
+        y: Math.cos(ay)+Math.sin(ay)*aspect };
+    }
     const maxDim = device.limits.maxTextureDimension2D;
-    const outW = Math.min(maxDim, Math.ceil(baseW * (Math.cos(ax)+Math.sin(ax)/aspect)));
-    const outH = Math.min(maxDim, Math.ceil(baseH * (Math.cos(ay)+Math.sin(ay)*aspect)));
+    const outW = Math.min(maxDim, Math.ceil(baseW * extent.x));
+    const outH = Math.min(maxDim, Math.ceil(baseH * extent.y));
     const overX = outW/baseW, overY = outH/baseH;
     const padX = (outW-baseW)/2, padY = (outH-baseH)/2;
     // Publish telemetry at 4 Hz; leave the validated overscan projection untouched.

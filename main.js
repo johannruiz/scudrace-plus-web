@@ -141,7 +141,12 @@ function updateDynamicHud(now) {
     renderer.hudAngle = hudAngle * Math.PI / 180;
     renderer.sceneAngle = config?.scene ? renderer.hudAngle : 0;
   }
-  document.documentElement.style.setProperty('--dynamic-hud-angle', `${hudAngle}deg`);
+  // Avoid redundant style invalidation; keep renderer angles at full precision.
+  const cssAngle = Math.abs(hudAngle) < 0.05 ? 0 : Math.round(hudAngle * 10) / 10;
+  if (updateDynamicHud.lastCssAngle !== cssAngle) {
+    updateDynamicHud.lastCssAngle = cssAngle;
+    document.documentElement.style.setProperty('--dynamic-hud-angle', `${cssAngle}deg`);
+  }
   requestAnimationFrame(updateDynamicHud);
 }
 requestAnimationFrame(updateDynamicHud);
@@ -235,16 +240,21 @@ if (drsAnchor) {
   drsAnchor.closest('fieldset')?.after(drs);
   if (!drs.isConnected) drsAnchor.closest('label')?.after(drs);
   const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
+  const drsTestControl = drs.querySelector('[data-drs-test]');
+  const drsCurrent = drs.querySelector('[data-current]');
   floor.addEventListener('input', () => { drs.querySelector('[data-floor-out]').textContent = floor.value + '%'; });
   setInterval(() => {
     if (!renderer) return;
     renderer.drsEnabled = enabled.checked;
     renderer.drsFloor = Number(floor.value) / 100;
-    renderer.drsTest = drs.querySelector('[data-drs-test]').checked;
+    renderer.drsTest = drsTestControl.checked;
+    // Keep controls synchronized, but do not format hidden or unchanged telemetry.
+    if (!drs.getClientRects().length) return;
     const stats = renderer.drsStats;
+    if (stats && stats === drsCurrent.lastStats) return;
+    drsCurrent.lastStats = stats;
     const text = stats ? `Current scale: ${Math.round(stats.scale*100)}% | Effective: ${Math.round(stats.effective*100)}% | ${stats.width} x ${stats.height} | Target buffer: ${stats.outW} x ${stats.outH} | Render cadence: ${stats.fps.toFixed(1)} FPS | ${stats.mode}` : 'Current scale: waiting for renderer';
-    const output = drs.querySelector('[data-current]');
-    if (output.textContent !== text) output.textContent = text;
+    if (drsCurrent.textContent !== text) drsCurrent.textContent = text;
   }, 250);
 }
 for (const r of document.querySelectorAll('[name="renderScale"]')) r.addEventListener('change', e => { if (e.target.checked) { display.scale = Number(e.target.value); applyDisplay(); } });
