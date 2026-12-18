@@ -13,6 +13,7 @@ struct Compose {
   scroll_fog: vec4<f32>,                 // rgb, amount
   scroll_rect: vec4<f32>,                // x0, y0, x1, y1 in view fractions
   rotation: vec4<f32>, // HUD radians, scene radians, view aspect, reserved
+  overscan: vec4<f32>,
 };
 @group(0) @binding(0) var scene3d: texture_2d<f32>;
 @group(0) @binding(1) var front_tex: texture_2d<f32>;
@@ -44,6 +45,7 @@ fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
   // Preserve original scene scale at every rotation angle.
   var world = p;
   if (abs(a) > 0.00001) { world = rotate_uv(p, a, aspect, 1.0); }
+  world = (world - vec2<f32>(0.5)) / pc.overscan.xy + vec2<f32>(0.5);
   var s = textureSampleLevel(scene3d, linear3d, clamp(world, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
   // Do not stretch edge pixels into uncovered corners.
   if (abs(a) > 0.00001 && (any(world < vec2<f32>(0.0)) || any(world > vec2<f32>(1.0)))) {

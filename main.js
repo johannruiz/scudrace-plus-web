@@ -137,6 +137,7 @@ function updateDynamicHud(now) {
   hudTime = now;
   hudAngle = config ? hudAngle + (config.angle - hudAngle) * (1 - Math.exp(-dt / 100)) : 0;
   if (renderer) {
+    renderer.overscanLimit = config?.scene ? config.limit : 0;
     renderer.hudAngle = hudAngle * Math.PI / 180;
     renderer.sceneAngle = config?.scene ? renderer.hudAngle : 0;
   }
@@ -221,6 +222,28 @@ function changeSetting(key, value) { settings[key] = value; syncSettings(); save
 for (const [key, id] of SLIDERS) $(id).addEventListener('input', e => changeSetting(key, Number(e.target.value) / 100));
 for (const id of ['vibrationEnabled', 'settingsVibrationEnabled']) $(id).addEventListener('change', e => changeSetting('vibrationEnabled', e.target.checked));
 for (const r of document.querySelectorAll('[name="displayMode"]')) r.addEventListener('change', e => { if (e.target.checked) { display.mode = e.target.value; applyDisplay(); } });
+// The existing manual render scale is the ceiling, never overwritten by DRS.
+const drsAnchor = document.querySelector('[name="renderScale"]');
+if (drsAnchor) {
+  const drs = document.createElement('fieldset');
+  drs.innerHTML = `<legend>Dynamic internal resolution (experimental)</legend>
+    <label><input type="checkbox" data-drs> Enable dynamic resolution</label>
+    <p><label>Minimum resolution <input type="range" min="50" max="100" step="5" value="65" data-floor> <output data-floor-out>65%</output></label></p>
+    <p data-current>Current scale: 100% of manual resolution</p>
+    <small>Enhanced mode only. Targets 60 FPS; the existing resolution setting remains the ceiling.</small>`;
+  drsAnchor.closest('fieldset')?.after(drs);
+  if (!drs.isConnected) drsAnchor.closest('label')?.after(drs);
+  const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
+  floor.addEventListener('input', () => { drs.querySelector('[data-floor-out]').textContent = floor.value + '%'; });
+  setInterval(() => {
+    if (!renderer) return;
+    renderer.drsEnabled = enabled.checked;
+    renderer.drsFloor = Number(floor.value) / 100;
+    const text = `Current scale: ${Math.round((renderer.drsScale || 1)*100)}% of manual resolution`;
+    const output = drs.querySelector('[data-current]');
+    if (output.textContent !== text) output.textContent = text;
+  }, 250);
+}
 for (const r of document.querySelectorAll('[name="renderScale"]')) r.addEventListener('change', e => { if (e.target.checked) { display.scale = Number(e.target.value); applyDisplay(); } });
 for (const r of document.querySelectorAll('[name="displayMotion"]')) r.addEventListener('change', e => { if (e.target.checked) { display.motion = e.target.value; applyDisplay(); } });
 syncSettings(); applyDisplay();
