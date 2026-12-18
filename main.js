@@ -231,6 +231,10 @@ for (const [key, id] of SLIDERS) $(id).addEventListener('input', e => changeSett
 for (const id of ['vibrationEnabled', 'settingsVibrationEnabled']) $(id).addEventListener('change', e => changeSetting('vibrationEnabled', e.target.checked));
 for (const r of document.querySelectorAll('[name="displayMode"]')) r.addEventListener('change', e => { if (e.target.checked) { display.mode = e.target.value; applyDisplay(); } });
 // The existing manual render scale is the ceiling, never overwritten by DRS.
+// Optional diagnostics: failure to load must not prevent engine startup.
+void import('./d1/performance-diagnostics.js?v=113').then(({mountDiagnostics}) => {
+  mountDiagnostics($('experimentalPanel'), () => renderer);
+}).catch(error => console.warn('Performance diagnostics unavailable:', error));
 const drsAnchor = document.querySelector('[name="renderScale"]');
 if (drsAnchor) {
   const drs = document.createElement('fieldset');

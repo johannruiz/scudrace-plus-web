@@ -549,5 +549,16 @@ export class Daytona2Renderer {
     const rt3 = performance.now();
     this.timing = { build: rt1 - rt0, swap: rt2 - rt1, submit: rt3 - rt2 };
     this.stats.draws = draws.length;
+    if (this.performanceProbe) {
+      let vertices = 0;
+      for (const draw of draws) vertices += draw.count;
+      this.performanceProbe({ now: rt3, cpuMs: rt3-rt0, buildMs: rt1-rt0,
+        swapMs: rt2-rt1, submitMs: rt3-rt2, draws: draws.length, vertices,
+        width: baseW, height: baseH, targetWidth: outW, targetHeight: outH,
+        targetBytes: outW*outH*12, drawBufferBytes: this.drawCapacity || 0,
+        scale: density, drsScale: this.drsScale, energy: this.energyProfile || 'off',
+        manual: !!this.drsTest, classic: !!this.classic, hudAngle: this.hudAngle || 0,
+        sceneAngle: this.sceneAngle || 0, flags: {...f} });
+    }
   }
 }
