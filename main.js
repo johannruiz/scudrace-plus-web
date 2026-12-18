@@ -127,12 +127,15 @@ const touch = createTouchControls($('touchControls'), {
   settings: () => { const p = $('touchControls').querySelector('.touch-service'); p.hidden = !p.hidden; },
 });
 // Optional input is not part of the engine's startup dependency graph.
-let touchTilt = null;
+let touchTilt = null, controllerTilt = null;
+void import("./d1/controller-tilt.js?v=exp19").then(({createControllerTilt}) => {
+  controllerTilt = createControllerTilt($("controllerFeelContent"), {getPad: () => controllerControls.getPad(), canDrive: () => running && $("overlay").hidden && !touchLayout?.editing && !wheelControls.selection()?.active && !menuControls?.blocksGameplay() && document.hasFocus()});
+}).catch(error => console.warn("Controller tilt unavailable:", error));
 // Visual rotation is independent of the steering axis and calibration.
 let hudAngle = 0, hudTime = 0;
 function updateDynamicHud(now) {
   const active = running && $('overlay').hidden && !touchLayout?.editing;
-  const config = active ? touchTilt?.hudRotation() : null;
+  const config = active ? (controllerTilt?.active ? controllerTilt.hudRotation() : touchTilt?.hudRotation()) : null;
   const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
   hudTime = now;
   hudAngle = config ? hudAngle + (config.angle - hudAngle) * (1 - Math.exp(-dt / 100)) : 0;
@@ -162,14 +165,14 @@ const drivingTouch = mobile ? {
   read() {
     const state = touch.read();
     // A held steering pad wins even when the thumb is centered.
-    if (!touchTilt || touch.steeringHeld || !running || !$('overlay').hidden || touchLayout?.editing) return state;
+    if (!touchTilt || controllerTilt?.active || touch.steeringHeld || !running || !$('overlay').hidden || touchLayout?.editing) return state;
     const steer = touchTilt.read();
     touch.paintTilt(steer);
     return { ...state, steer };
   },
 } : touch;
 const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch: drivingTouch, settings,
-  blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
+  controllerTilt: () => controllerTilt, blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
 protectTouchSurface(document.querySelector('.arcade'), { mobile });
 html.classList.toggle('touch-device', navigator.maxTouchPoints > 0 || matchMedia('(any-pointer:coarse)').matches);
 
@@ -319,6 +322,7 @@ setInterval(() => {
   const now = performance.now(), devices = connectedDevices();
   controllerControls.update(devices, now, visible && !$('controllerPanel').hidden, settings.joystickSensitivity, settings.joystickDeadzone);
   keyboardControls.update(now, visible && !$('inputPanel').hidden);
+  if (visible && !$('controllerPanel').hidden) controllerTilt?.update(now);
   menuControls?.update(now); gamepadHome.update();
 }, 33);
 

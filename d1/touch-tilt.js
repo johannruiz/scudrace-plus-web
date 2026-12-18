@@ -23,7 +23,7 @@ export function tiltAxis(roll, center, deadZone, range, invert) {
 export function createTouchTilt(panel) {
   const card = document.createElement('details');
   card.className = 'input-preview-card touch-layout-editor';
-  card.innerHTML = `<summary>Tilt steering</summary>
+  card.innerHTML = `<summary>Mobile Tilt Steering</summary>
     <p>Hold your phone at a comfortable driving angle, then calibrate. Touch steering stays available.</p>
     <details>
       <summary>Motion sensor permission</summary>
