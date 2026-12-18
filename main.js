@@ -128,6 +128,16 @@ const touch = createTouchControls($('touchControls'), {
 });
 // Optional input is not part of the engine's startup dependency graph.
 let touchTilt = null, controllerTilt = null;
+let sharedControllerHud = null;
+function refreshSharedControllerHud() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('scudplus-tilt-preferences-v1') || '{}') || {};
+    sharedControllerHud = saved.hud === true ? saved : null;
+  } catch { sharedControllerHud = null; }
+}
+refreshSharedControllerHud();
+document.addEventListener('change', refreshSharedControllerHud);
+window.addEventListener('storage', refreshSharedControllerHud);
 void import("./d1/controller-tilt.js?v=exp19").then(({createControllerTilt}) => {
   controllerTilt = createControllerTilt($("controllerFeelContent"), {getPad: () => controllerControls.getPad(), canDrive: () => running && $("overlay").hidden && !touchLayout?.editing && !wheelControls.selection()?.active && !menuControls?.blocksGameplay() && document.hasFocus()});
 }).catch(error => console.warn("Controller tilt unavailable:", error));
@@ -135,7 +145,7 @@ void import("./d1/controller-tilt.js?v=exp19").then(({createControllerTilt}) => 
 let hudAngle = 0, hudTime = 0;
 function updateDynamicHud(now) {
   const active = running && $('overlay').hidden && !touchLayout?.editing;
-  const config = active ? (controllerTilt?.active ? controllerTilt.hudRotation() : touchTilt?.hudRotation()) : null;
+  const config = active ? (controllerTilt?.active ? controllerTilt.hudRotation(sharedControllerHud) : touchTilt?.hudRotation()) : null;
   const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
   hudTime = now;
   hudAngle = config ? hudAngle + (config.angle - hudAngle) * (1 - Math.exp(-dt / 100)) : 0;
