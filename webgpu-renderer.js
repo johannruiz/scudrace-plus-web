@@ -356,13 +356,21 @@ export class Daytona2Renderer {
     const now = performance.now(), dt = now - (this.drsLast || now);
     this.drsLast = now;
     const floor = Math.max(0.5, Math.min(1, this.drsFloor || 0.65));
-    if (!this.drsEnabled || this.classic) { this.drsScale = 1; this.drsEMA = 0; }
+    const mode = this.classic ? 'Classic (fixed)' : !this.drsEnabled ? 'Off' : this.drsTest ? 'Manual test' : 'Automatic';
+    // The arcade runs at roughly 57.524 fields/s. Measure render cadence, not GPU time.
+    if (dt > 0 && dt < 250 && !document.hidden) this.drsEMA = (this.drsEMA || dt)*0.94 + dt*0.06;
+    else if (dt >= 250 || document.hidden) { this.drsEMA = 0; this.drsAdjusted = now; }
+    if (mode !== this.drsMode) { this.drsMode = mode; this.drsScale = 1; this.drsAdjusted = now; }
+    if (mode === 'Off' || this.classic) this.drsScale = 1;
+    else if (mode === 'Manual test') this.drsScale = floor;
     else {
       this.drsScale = Math.max(floor, this.drsScale || 1);
-      if (dt > 0 && dt < 100) this.drsEMA = (this.drsEMA || dt)*0.95 + dt*0.05;
-      if (now - (this.drsAdjusted || 0) > 2000 && this.drsEMA) {
-        if (this.drsEMA > 19) this.drsScale = Math.max(floor, this.drsScale - 0.05);
-        else if (this.drsEMA < 17.2) this.drsScale = Math.min(1, this.drsScale + 0.05);
+      const elapsed = now - (this.drsAdjusted || now);
+      if (this.drsEMA > 18.5 && elapsed >= 1000) {
+        this.drsScale = Math.max(floor, Math.round((this.drsScale - 0.05)*100)/100);
+        this.drsAdjusted = now;
+      } else if (this.drsEMA > 0 && this.drsEMA < 17.8 && elapsed >= 4500) {
+        this.drsScale = Math.min(1, Math.round((this.drsScale + 0.05)*100)/100);
         this.drsAdjusted = now;
       }
     }
@@ -377,6 +385,12 @@ export class Daytona2Renderer {
     const outH = Math.min(maxDim, Math.ceil(baseH * (Math.cos(ay)+Math.sin(ay)*aspect)));
     const overX = outW/baseW, overY = outH/baseH;
     const padX = (outW-baseW)/2, padY = (outH-baseH)/2;
+    // Publish telemetry at 4 Hz; leave the validated overscan projection untouched.
+    if (!this.drsStats || now - (this.drsStatsAt || 0) >= 250) {
+      this.drsStatsAt = now;
+      this.drsStats = { scale: this.drsScale, effective: this.classic ? 1 : density,
+        width: baseW, height: baseH, outW, outH, fps: this.drsEMA ? 1000/this.drsEMA : 0, mode };
+    }
     this.ensureTargets(outW, outH);
     const vps = this.viewports || new Float32Array(0), n = vps.length / VIEWPORT_FLOATS;
     // Display interpolation: t from the previous scene (0) to this one (1); 1 = off.

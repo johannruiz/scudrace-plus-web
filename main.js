@@ -229,8 +229,9 @@ if (drsAnchor) {
   drs.innerHTML = `<legend>Dynamic internal resolution (experimental)</legend>
     <label><input type="checkbox" data-drs> Enable dynamic resolution</label>
     <p><label>Minimum resolution <input type="range" min="50" max="100" step="5" value="65" data-floor> <output data-floor-out>65%</output></label></p>
-    <p data-current>Current scale: 100% of manual resolution</p>
-    <small>Enhanced mode only. Targets 60 FPS; the existing resolution setting remains the ceiling.</small>`;
+    <label><input type="checkbox" data-drs-test> Test minimum resolution (manual override)</label>
+    <p data-current>Current scale: waiting for renderer</p>
+    <small>Enhanced mode only. Automatic target: 57.5 rendered frames/s. Manual resolution remains the ceiling.</small>`;
   drsAnchor.closest('fieldset')?.after(drs);
   if (!drs.isConnected) drsAnchor.closest('label')?.after(drs);
   const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
@@ -239,7 +240,9 @@ if (drsAnchor) {
     if (!renderer) return;
     renderer.drsEnabled = enabled.checked;
     renderer.drsFloor = Number(floor.value) / 100;
-    const text = `Current scale: ${Math.round((renderer.drsScale || 1)*100)}% of manual resolution`;
+    renderer.drsTest = drs.querySelector('[data-drs-test]').checked;
+    const stats = renderer.drsStats;
+    const text = stats ? `Current scale: ${Math.round(stats.scale*100)}% | Effective: ${Math.round(stats.effective*100)}% | ${stats.width} x ${stats.height} | Target buffer: ${stats.outW} x ${stats.outH} | Render cadence: ${stats.fps.toFixed(1)} FPS | ${stats.mode}` : 'Current scale: waiting for renderer';
     const output = drs.querySelector('[data-current]');
     if (output.textContent !== text) output.textContent = text;
   }, 250);

@@ -68,7 +68,8 @@ fn rotate_uv(uv: vec2<f32>, angle: f32, aspect: f32, zoom: f32) -> vec2<f32> {
     let ha = pc.rotation.x;
     let hAspect = aspect * pc.layer2d.y;
     let fit = max(abs(cos(ha)) + abs(sin(ha))/hAspect, abs(cos(ha)) + abs(sin(ha))*hAspect);
-    hq = rotate_uv(vec2<f32>((p.x - pc.layer2d.x)/pc.layer2d.y, p.y), ha, hAspect, 1.0/fit);
+    // Retain only 20% of the original scale compensation; edges may clip.
+    hq = rotate_uv(vec2<f32>((p.x - pc.layer2d.x)/pc.layer2d.y, p.y), ha, hAspect, mix(1.0, 1.0/fit, 0.2));
     hud_inside = all(hq >= vec2<f32>(0.0)) && all(hq <= vec2<f32>(1.0));
   }
   let front_s = textureSampleLevel(front_tex, nearest, clamp(hq, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
