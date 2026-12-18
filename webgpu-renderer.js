@@ -176,9 +176,14 @@ export class Daytona2Renderer {
     this.device.pushErrorScope('out-of-memory');
     this.color = this.device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     this.depth = this.device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    // Reuse attachment views until their underlying textures are replaced.
+    this.colorView = this.color.createView();
+    this.depthView = this.depth.createView();
+    this.frontView ??= this.front.createView();
+    this.backView ??= this.back.createView();
     this.composeGroup = this.device.createBindGroup({ layout: this.composePipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: this.color.createView() }, { binding: 1, resource: this.front.createView() },
-      { binding: 2, resource: this.back.createView() }, { binding: 3, resource: this.nearest },
+      { binding: 0, resource: this.colorView }, { binding: 1, resource: this.frontView },
+      { binding: 2, resource: this.backView }, { binding: 3, resource: this.nearest },
       { binding: 4, resource: this.linear }, { binding: 5, resource: { buffer: this.composeUniform } }] });
     // Refused targets (refused above): made again at the next render.
     this.device.popErrorScope().then(e => { if (e && this.targetW === w && this.targetH === h) { this.targetW = 0; this.refused(`targets ${w}x${h}`, null, w * h * 12, e.message); } }, () => {});
@@ -460,8 +465,13 @@ export class Daytona2Renderer {
       }
     }
     const need = Math.max(1, draws.length) * DRAW_STRIDE;
-    if (need > this.drawCapacity) {
-      this.drawBuffer?.destroy(); this.drawCapacity = Math.max(need * 2, 64 * DRAW_STRIDE);
+    // Keep modest headroom and reclaim a large idle draw allocation only
+    // after 600 consecutive rendered fields below one third of capacity.
+    this.drawLowFields = this.drawCapacity > 64 * DRAW_STRIDE && need * 3 < this.drawCapacity ? (this.drawLowFields || 0) + 1 : 0;
+    if (need > this.drawCapacity || this.drawLowFields >= 600) {
+      this.drawLowFields = 0;
+      this.drawBuffer?.destroy();
+      this.drawCapacity = Math.max(Math.ceil(need / DRAW_STRIDE * 1.5), 64) * DRAW_STRIDE;
       this.drawBuffer = this.makeBuffer('draws', this.drawCapacity, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       this.drawGroup = device.createBindGroup({ layout: this.r3dLayout1, entries: [{ binding: 0, resource: { buffer: this.drawBuffer, size: 192 } }] });
       this.drawData = new Float32Array(this.drawCapacity / 4);
@@ -480,14 +490,14 @@ export class Daytona2Renderer {
     let i = 0, firstPass = true;
     const ready = this.gpuMode ? !!this.pull.group : !!this.vertexBuffer;
     if (!draws.length || !ready) {
-      encoder.beginRenderPass({ colorAttachments: [{ view: this.color.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
-        depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } }).end();
+      encoder.beginRenderPass({ colorAttachments: [{ view: this.colorView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
+        depthStencilAttachment: { view: this.depthView, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } }).end();
     }
     while (i < draws.length && ready) {
       const priority = draws[i].v.priority;
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: this.color.createView(), loadOp: firstPass ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
-        depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } });
+        colorAttachments: [{ view: this.colorView, loadOp: firstPass ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
+        depthStencilAttachment: { view: this.depthView, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } });
       firstPass = false;
       if (this.gpuMode) pass.setBindGroup(2, this.pull.group); else pass.setVertexBuffer(0, this.vertexBuffer);
       pass.setBindGroup(0, this.textureGroup);
