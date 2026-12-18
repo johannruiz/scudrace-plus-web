@@ -174,7 +174,7 @@ export function createTouchTilt(panel) {
     enable.textContent = 'Enable tilt steering'; report('Tilt steering is off.');
   }
   enable.addEventListener('click', async () => {
-    if (enabled) { stop(); return; }
+    if (enabled) { stop(); saveTiltPreferences(false); return; }
     const sensor = window.DeviceOrientationEvent;
     if (!window.isSecureContext || !sensor) {
       report('Tilt steering needs HTTPS and a supported device. Touch steering is still available.');
@@ -189,6 +189,7 @@ export function createTouchTilt(panel) {
         return;
       }
       enabled = true; angle = screenAngle(); calibrate.disabled = false;
+      saveTiltPreferences(true);
       enable.textContent = 'Disable tilt steering';
       report('Waiting for motion data. Hold the phone upright and tilt it slightly.');
       for (const [target, event, handler] of listeners) target?.addEventListener(event, handler);
@@ -221,6 +222,40 @@ export function createTouchTilt(panel) {
   const hud = get('hud'), hudInt = get('hud-int'), hudMax = get('hud-max');
   for (const [input, output, suffix] of [[hudInt, get('hud-int-out'), '%'], [hudMax, get('hud-max-out'), String.fromCharCode(176)]]) {
     input.addEventListener('input', () => { output.textContent = input.value + suffix; });
+  }
+  // Retain preferences across reloads, but never reuse a physical calibration.
+  const tiltKey = 'scudplus-tilt-preferences-v1';
+  const scene = get('hud-scene');
+  let wantsMotion = false;
+  const sliders = [[range, 'range', 15, 80], [deadZone, 'deadzone', 0, 10],
+    [hudInt, 'intensity', 0, 100], [hudMax, 'limit', 5, 80]];
+  function saveTiltPreferences(motion = wantsMotion) {
+    wantsMotion = motion;
+    try { localStorage.setItem(tiltKey, JSON.stringify({motion,
+      range: Number(range.value), deadzone: Number(deadZone.value), invert: invert.checked,
+      hud: hud.checked, intensity: Number(hudInt.value), limit: Number(hudMax.value), scene: scene.checked})); } catch {}
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(tiltKey) || '{}') || {};
+    wantsMotion = saved.motion === true;
+    for (const [input, key, min, max] of sliders) {
+      if (typeof saved[key] === 'number' && Number.isFinite(saved[key])) input.value = String(clamp(saved[key], min, max));
+      input.dispatchEvent(new Event('input'));
+    }
+    invert.checked = saved.invert === true;
+    hud.checked = saved.hud === true;
+    scene.checked = saved.scene === true;
+  } catch { /* Keep defaults when storage is unavailable. */ }
+  for (const [input] of sliders) input.addEventListener('change', () => saveTiltPreferences());
+  for (const input of [invert, hud, scene]) input.addEventListener('change', () => saveTiltPreferences());
+  if (wantsMotion) {
+    // Permission-gated browsers require a real user gesture. Never fake permission.
+    if (window.isSecureContext && window.DeviceOrientationEvent && typeof window.DeviceOrientationEvent.requestPermission !== 'function') {
+      enable.click();
+      report('Motion preference restored. Calibrate center before driving.');
+    } else {
+      report('Motion preference saved. Select Enable tilt steering to resume, then calibrate center.');
+    }
   }
   return { hudRotation() {
     if (!hud.checked || !enabled || capture || document.hidden || center === null || sample === null || performance.now() - sampleAt > FRESH_MS) return null;

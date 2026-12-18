@@ -234,7 +234,7 @@ if (drsAnchor) {
   drs.innerHTML = `<legend>Dynamic internal resolution (experimental)</legend>
     <label><input type="checkbox" data-drs> Enable dynamic resolution</label>
     <p><label>Minimum resolution <input type="range" min="50" max="100" step="5" value="65" data-floor> <output data-floor-out>65%</output></label></p>
-    <label><input type="checkbox" data-drs-test> Test minimum resolution (manual override)</label>
+    <label><input type="checkbox" data-drs-test> Manual override (fixed internal resolution)</label>
     <p data-current>Current scale: waiting for renderer</p>
     <small>Enhanced mode only. Automatic target: 57.5 rendered frames/s. Manual resolution remains the ceiling.</small>`;
   drsAnchor.closest('fieldset')?.after(drs);
@@ -242,10 +242,36 @@ if (drsAnchor) {
   const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
   const drsTestControl = drs.querySelector('[data-drs-test]');
   const drsCurrent = drs.querySelector('[data-current]');
-  floor.addEventListener('input', () => { drs.querySelector('[data-floor-out]').textContent = floor.value + '%'; });
+  // Store user preferences, never the adaptive controller's transient scale.
+  const drsKey = 'scudplus-drs-v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(drsKey) || '{}') || {};
+    enabled.checked = saved.enabled === true;
+    drsTestControl.checked = saved.manual === true;
+    if (typeof saved.floor === 'number' && Number.isFinite(saved.floor)) {
+      floor.value = String(Math.max(50, Math.min(100, Math.round(saved.floor/5)*5)));
+    }
+  } catch { /* Storage may be unavailable. */ }
+  function syncDrsPreferences() {
+    drs.querySelector('[data-floor-out]').textContent = floor.value + '%';
+    if (renderer) {
+      renderer.drsEnabled = enabled.checked || drsTestControl.checked;
+      renderer.drsFloor = Number(floor.value)/100;
+      renderer.drsTest = drsTestControl.checked;
+    }
+  }
+  function saveDrsPreferences() {
+    syncDrsPreferences();
+    try { localStorage.setItem(drsKey, JSON.stringify({enabled: enabled.checked, manual: drsTestControl.checked, floor: Number(floor.value)})); } catch {}
+  }
+  enabled.addEventListener('change', saveDrsPreferences);
+  drsTestControl.addEventListener('change', saveDrsPreferences);
+  floor.addEventListener('input', syncDrsPreferences);
+  floor.addEventListener('change', saveDrsPreferences);
+  syncDrsPreferences();
   setInterval(() => {
     if (!renderer) return;
-    renderer.drsEnabled = enabled.checked;
+    renderer.drsEnabled = enabled.checked || drsTestControl.checked;
     renderer.drsFloor = Number(floor.value) / 100;
     renderer.drsTest = drsTestControl.checked;
     // Keep controls synchronized, but do not format hidden or unchanged telemetry.
