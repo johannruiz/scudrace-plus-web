@@ -14,7 +14,18 @@ const wrap = value => ((value + 540) % 360) - 180;
 export function decode(productId, reportId, data) {
   const formats = devices.get(productId);
   if (!formats) return null;
-  const format = Object.values(formats).find(item => item.report === reportId && item.length === data.byteLength);
+  // Some DS4-compatible Bluetooth controllers expose a 546-byte WebHID buffer,
+  // even though the standard 0x11 report occupies only 77 bytes without its ID.
+  // Accept that padded form only when every byte after the standard report is zero.
+  const format = Object.values(formats).find(item => {
+    if (item.report !== reportId) return false;
+    if (item.length === data.byteLength) return true;
+    if (item.report !== 17 || data.byteLength !== 546) return false;
+    for (let i = item.length; i < data.byteLength; i++) {
+      if (data.getUint8(i) !== 0) return false;
+    }
+    return true;
+  });
   if (!format) return null;
 
   const offset = format.offset;
