@@ -168,21 +168,22 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       // calibration feature report is requested. The same report ID is used
       // by DualSense and DualShock 4 Bluetooth connections.
       selected.addEventListener('inputreport', receive);
+      let calibrationWarning = '';
       if (typeof selected.receiveFeatureReport === 'function') {
         try {
           await selected.receiveFeatureReport(0x05);
         } catch (error) {
-          status('Connected, but the calibration report could not be read: ' + error.message);
+          calibrationWarning = ' Calibration report unavailable: ' + error.message;
         }
       }
 
       if (typeof saved.invert !== 'boolean') {
-        query('invert').checked = selected.productId !== 0x0ce6;
+        query('invert').checked = ![0x0ce6, 0x0df2].includes(selected.productId);
         sync();
       }
       persist();
       query('connect').textContent = 'Disconnect controller';
-      status('Connected. Waiting for USB or Bluetooth motion reports; calibrate when the meter responds.');
+      status('Connected. Waiting for USB or Bluetooth motion reports; calibrate when the meter responds.' + calibrationWarning);
     } catch (error) {
       status('Connection failed: ' + error.message);
     } finally {
