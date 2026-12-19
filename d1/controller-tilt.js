@@ -32,7 +32,7 @@ function parseBluetoothCalibration(data) {
   if (!data || data.byteLength !== 41 || data.getUint8(0) !== 0x05) {
     return { calibration: null, reason: 'unexpected-feature-report-format' };
   }
-  const bytes = bytesToArray(data);
+  const bytes = Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   const expectedCrc = (bytes[37] | (bytes[38] << 8) | (bytes[39] << 16) | (bytes[40] << 24)) >>> 0;
   const actualCrc = crc32([0xa3, ...bytes.slice(0, 37)]);
   if (actualCrc !== expectedCrc) {
