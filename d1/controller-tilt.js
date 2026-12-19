@@ -6,6 +6,8 @@ const devices = new Map([
   [0x05c4, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
   [0x09cc, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
 ]);
+const DEBUG = true;
+const debug = (...args) => { if (DEBUG) console.debug('[Controller Tilt]', ...args); };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const wrap = value => ((value + 540) % 360) - 180;
 
@@ -107,10 +109,32 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
     : null;
 
   let sumX = 0, sumY = 0, samples = 0;
+  let reportCount = 0, lastReportDebug = 0, decodeMisses = 0;
   function receive(event) {
     if (event.device !== device || document.hidden) return;
+    reportCount++;
+    const now = performance.now();
+    const shouldLog = DEBUG && (now - lastReportDebug >= 1000 || reportCount === 1);
     const motion = decode(device.productId, event.reportId, event.data);
-    if (!motion) return;
+    if (shouldLog) {
+      lastReportDebug = now;
+      const bytes = event.data;
+      debug('Input report', {
+        count: reportCount,
+        reportId: event.reportId,
+        byteLength: bytes.byteLength,
+        productId: '0x' + device.productId.toString(16).padStart(4, '0'),
+        prefix: Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, Math.min(26, bytes.byteLength))),
+        tail: bytes.byteLength >= 4 ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset + bytes.byteLength - 4, 4)) : [],
+        decoded: motion,
+      });
+    }
+    if (!motion) {
+      decodeMisses++;
+      if (shouldLog) debug('Report received but decode() returned null', { decodeMisses });
+      return;
+    }
+    if (shouldLog) debug('Motion decoded', motion);
 
     const now = performance.now();
     const delta = (now - last) / 1000;
@@ -165,6 +189,19 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       if (!selected) return;
 
       const pad = getPad();
+      debug('HID device selected', {
+        productName: selected.productName,
+        vendorId: '0x' + selected.vendorId.toString(16).padStart(4, '0'),
+        productId: '0x' + selected.productId.toString(16).padStart(4, '0'),
+        opened: selected.opened,
+        collections: selected.collections?.map(collection => ({
+          usagePage: collection.usagePage,
+          usage: collection.usage,
+          inputReports: collection.inputReports?.map(report => ({ reportId: report.reportId, items: report.items?.length })),
+          featureReports: collection.featureReports?.map(report => report.reportId),
+        })),
+      });
+      debug('Selected Gamepad API device', pad ? { id: pad.id, index: pad.index, mapping: pad.mapping, axes: Array.from(pad.axes || []), buttons: pad.buttons?.length } : null);
       const padName = pad?.id.toLowerCase() || '';
       if (!pad || !/(054c|sony|dualshock|dualsense|playstation)/i.test(padName)) {
         status('Select the Sony gamepad in Active controller first.');
@@ -182,7 +219,8 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       let calibrationWarning = '';
       if (typeof selected.receiveFeatureReport === 'function') {
         try {
-          await selected.receiveFeatureReport(0x05);
+          const feature = await selected.receiveFeatureReport(0x05);
+          debug('Feature report 0x05 received', { byteLength: feature?.byteLength, bytes: feature ? Array.from(new Uint8Array(feature.buffer, feature.byteOffset, Math.min(32, feature.byteLength))) : [] });
         } catch (error) {
           calibrationWarning = ' Calibration report unavailable: ' + error.message;
         }
@@ -194,6 +232,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       }
       persist();
       query('connect').textContent = 'Disconnect controller';
+      debug('Controller connected; listening for inputreport events', { identity, reportCount, calibrationWarning });
       status('Connected. Waiting for USB or Bluetooth motion reports; calibrate when the meter responds.' + calibrationWarning);
     } catch (error) {
       status('Connection failed: ' + error.message);
@@ -211,6 +250,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       status('No recent motion data. Check the controller connection and try again.');
       return;
     }
+    debug('Calibration requested', { fresh: fresh(), roll, lastReportAgeMs: performance.now() - last });
     query('guide').hidden = query('ready').hidden = false;
   };
 
@@ -237,6 +277,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
         return;
       }
       center = Math.atan2(sumY, sumX) * 180 / Math.PI;
+      debug('Calibration completed', { samples, center, averageVectorStrength: Math.hypot(sumX, sumY) / samples });
       filtered = 0;
       query('guide').hidden = query('ready').hidden = true;
       persist();
