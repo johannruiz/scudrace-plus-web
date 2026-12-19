@@ -138,9 +138,16 @@ function refreshSharedControllerHud() {
 refreshSharedControllerHud();
 document.addEventListener('change', refreshSharedControllerHud);
 window.addEventListener('storage', refreshSharedControllerHud);
-void import("./d1/controller-tilt.js?v=exp19").then(({createControllerTilt}) => {
+console.info("[Controller Tilt] Requesting module import.");
+void import("./d1/controller-tilt.js?v=exp20").then(({createControllerTilt}) => {
+  console.info("[Controller Tilt] Module imported; mounting controls.", {
+    panelFound: !!$("controllerFeelContent"),
+    gamepadApiAvailable: typeof navigator.getGamepads === "function",
+    webHidAvailable: !!navigator.hid,
+  });
   controllerTilt = createControllerTilt($("controllerFeelContent"), {getPad: () => controllerControls.getPad(), canDrive: () => running && $("overlay").hidden && !touchLayout?.editing && !wheelControls.selection()?.active && !menuControls?.blocksGameplay() && document.hasFocus()});
-}).catch(error => console.warn("Controller tilt unavailable:", error));
+  console.info("[Controller Tilt] Controls mounted.", { controllerTiltAvailable: !!controllerTilt });
+}).catch(error => console.error("[Controller Tilt] Module import or initialization failed:", error));
 // Visual rotation is independent of the steering axis and calibration.
 let hudAngle = 0, hudTime = 0;
 function updateDynamicHud(now) {
