@@ -139,7 +139,7 @@ refreshSharedControllerHud();
 document.addEventListener('change', refreshSharedControllerHud);
 window.addEventListener('storage', refreshSharedControllerHud);
 console.info("[Controller Tilt] Requesting module import.");
-void import("./d1/controller-tilt.js?v=exp20").then(({createControllerTilt}) => {
+void import("./d1/controller-tilt.js?v=exp21").then(({createControllerTilt}) => {
   console.info("[Controller Tilt] Module imported; mounting controls.", {
     panelFound: !!$("controllerFeelContent"),
     gamepadApiAvailable: typeof navigator.getGamepads === "function",
