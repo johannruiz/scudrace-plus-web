@@ -117,7 +117,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
     const shouldLog = DEBUG && (debugNow - lastReportDebug >= 1000 || reportCount === 1);
     const motion = decode(device.productId, event.reportId, event.data);
     if (shouldLog) {
-      lastReportDebug = now;
+      lastReportDebug = debugNow;
       const bytes = event.data;
       debug('Input report', {
         count: reportCount,
