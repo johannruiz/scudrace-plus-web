@@ -1,7 +1,7 @@
 // Experimental Sony controller motion input through WebHID.
 // WebHID omits the report ID from InputReportEvent.data.
 const devices = new Map([
-  [0x0ce6, { usb: { report: 1, length: 63, offset: 15 }, bluetooth: { report: 49, length: 77, offset: 16 } }],
+  [0x0ce6, { usb: { report: 1, length: 63, offset: 15 }, bluetooth: { report: 49, length: 77, offset: 17 } }],
   [0x05c4, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
   [0x09cc, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
 ]);
