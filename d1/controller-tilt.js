@@ -13,9 +13,61 @@ debug('Module evaluated');
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const wrap = value => ((value + 540) % 360) - 180;
 
+// DS4 Bluetooth Feature Report 0x05 calibration layout, documented by
+// the Linux hid-sony driver. WebHID includes the report ID in feature data.
+function readInt16LE(bytes, offset) {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt16(offset, true);
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function parseBluetoothCalibration(data) {
+  if (!data || data.byteLength !== 41 || data.getUint8(0) !== 0x05) {
+    return { calibration: null, reason: 'unexpected-feature-report-format' };
+  }
+  const bytes = bytesToArray(data);
+  const expectedCrc = (bytes[37] | (bytes[38] << 8) | (bytes[39] << 16) | (bytes[40] << 24)) >>> 0;
+  const actualCrc = crc32([0xa3, ...bytes.slice(0, 37)]);
+  if (actualCrc !== expectedCrc) {
+    return { calibration: null, reason: 'feature-report-crc-mismatch', expectedCrc, actualCrc };
+  }
+
+  const s16 = offset => readInt16LE(data, offset);
+  const gyroSpeed2x = s16(19) + s16(21);
+  const gyro = {
+    // Bluetooth calibration stores all positive endpoints first, followed
+    // by all negative endpoints. The steering axis is the third (roll) axis.
+    bias: s16(5),
+    plus: s16(11),
+    minus: s16(17),
+    speed2x: gyroSpeed2x,
+  };
+  const accelerometer = [0, 1, 2].map(axis => {
+    const plus = s16(23 + axis * 4);
+    const minus = s16(25 + axis * 4);
+    return { bias: plus - (plus - minus) / 2, plus, minus, range: plus - minus };
+  });
+
+  if (!gyroSpeed2x || !gyro.plus || !gyro.minus || gyro.plus === gyro.minus ||
+      accelerometer.some(axis => !Number.isFinite(axis.range) || Math.abs(axis.range) < 100)) {
+    return { calibration: null, reason: 'invalid-calibration-values' };
+  }
+  return {
+    calibration: { source: 'DualShock 4 Bluetooth Feature Report 0x05', gyro, accelerometer, crc32: actualCrc },
+    reason: null,
+  };
+}
+
 // Decode the motion fields shared by USB and Bluetooth input reports.
 // Bluetooth adds transport headers before the common sensor fields.
-function inspectReport(productId, reportId, data) {
+function inspectReport(productId, reportId, data, calibration = null) {
   const formats = devices.get(productId);
   if (!formats) return { motion: null, reason: 'unsupported-product', format: null };
   // Some DS4-compatible Bluetooth controllers expose a 546-byte WebHID buffer,
@@ -33,29 +85,51 @@ function inspectReport(productId, reportId, data) {
   if (!format) return { motion: null, reason: 'report-format-or-length-mismatch', format: null };
 
   const offset = format.offset;
-  const accelX = data.getInt16(offset + 6, true) / 8192;
-  const accelY = data.getInt16(offset + 8, true) / 8192;
-  const accelZ = data.getInt16(offset + 10, true) / 8192;
+  const rawGyro = data.getInt16(offset + 4, true);
+  const rawAccel = [
+    data.getInt16(offset + 6, true),
+    data.getInt16(offset + 8, true),
+    data.getInt16(offset + 10, true),
+  ];
+  const accel = rawAccel.map((raw, axis) => {
+    const axisCalibration = calibration?.accelerometer?.[axis];
+    if (!axisCalibration || !axisCalibration.range) return raw / 8192;
+    // Match the kernel's DS4 normalization: +/-2G calibration span maps to 4G.
+    return (raw - axisCalibration.bias) * (2 / axisCalibration.range);
+  });
+  const [accelX, accelY, accelZ] = accel;
   const gravity = Math.hypot(accelX, accelY, accelZ);
-
-  // Reject incomplete reports and sensor values outside a plausible gravity range.
   const horizontalGravity = Math.hypot(accelX, accelY);
-  const motion = horizontalGravity < 0.25 || gravity < 0.5 || gravity > 1.5
+  const gyroRate = calibration?.gyro
+    ? -((rawGyro - calibration.gyro.bias) * calibration.gyro.speed2x /
+        (calibration.gyro.plus - calibration.gyro.minus))
+    : -rawGyro / 16;
+
+  // Real movement can temporarily push the acceleration magnitude above 1G.
+  // Reject only impossible/degenerate samples; the complementary filter below
+  // combines the accelerometer angle with the calibrated gyro rate.
+  const motion = horizontalGravity < 0.25 || gravity < 0.25 || gravity > 3.6
     ? null
     : {
         angle: Math.atan2(accelX, accelY) * 180 / Math.PI,
-        rate: -data.getInt16(offset + 4, true) / 16,
+        rate: gyroRate,
       };
   return {
     motion,
     reason: motion ? null : 'acceleration-out-of-range',
     format: { ...format },
-    sensor: { accelX, accelY, accelZ, horizontalGravity, gravity, gyroRaw: data.getInt16(offset + 4, true) },
+    calibrationApplied: !!calibration,
+    sensor: {
+      rawGyro,
+      rawAccel,
+      accelX, accelY, accelZ, horizontalGravity, gravity,
+      gyroRate,
+    },
   };
 }
 
-export function decode(productId, reportId, data) {
-  return inspectReport(productId, reportId, data).motion;
+export function decode(productId, reportId, data, calibration = null) {
+  return inspectReport(productId, reportId, data, calibration).motion;
 }
 
 export function createControllerTilt(panel, { getPad, canDrive }) {
@@ -128,6 +202,8 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
   const debugReports = [];
   const MAX_DEBUG_REPORTS = 300;
   let featureReportLog = null;
+  let sensorCalibration = null;
+  let calibrationDiagnostics = null;
   let lastDecodeDetails = null;
 
   const bytesToArray = data => Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -179,6 +255,8 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       counters: { received: reportCount, decodeMisses, captured: debugReports.length, captureLimit: MAX_DEBUG_REPORTS },
       state: { identity, roll, center, lastReportAgeMs: Number.isFinite(last) ? performance.now() - last : null, calibrationSamples: samples, settings: { ...config } },
       featureReport: featureReportLog,
+      calibration: sensorCalibration,
+      calibrationDiagnostics,
       lastDecodeDetails,
       reports: debugReports,
     };
@@ -198,7 +276,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
     reportCount++;
     const debugNow = performance.now();
     const shouldLog = DEBUG && (debugNow - lastReportDebug >= 1000 || reportCount === 1);
-    const details = inspectReport(device.productId, event.reportId, event.data);
+    const details = inspectReport(device.productId, event.reportId, event.data, sensorCalibration);
     const motion = details.motion;
     lastDecodeDetails = details;
     debugReports.push({
@@ -324,7 +402,19 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
         try {
           const feature = await selected.receiveFeatureReport(0x05);
           featureReportLog = feature ? { reportId: 0x05, byteLength: feature.byteLength, bytes: bytesToArray(feature) } : { reportId: 0x05, byteLength: 0, bytes: [] };
-          debug('Feature report 0x05 received', { byteLength: feature?.byteLength, bytes: feature ? Array.from(new Uint8Array(feature.buffer, feature.byteOffset, Math.min(32, feature.byteLength))) : [] });
+          const parsed = parseBluetoothCalibration(feature);
+          sensorCalibration = parsed.calibration;
+          calibrationDiagnostics = {
+            applied: !!sensorCalibration,
+            reason: parsed.reason,
+            expectedCrc: parsed.expectedCrc,
+            actualCrc: parsed.actualCrc,
+          };
+          debug('Feature report 0x05 calibration', {
+            ...calibrationDiagnostics,
+            calibration: sensorCalibration,
+            byteLength: feature?.byteLength,
+          });
         } catch (error) {
           calibrationWarning = ' Calibration report unavailable: ' + error.message;
         }
