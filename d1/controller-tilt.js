@@ -2,6 +2,7 @@
 // WebHID omits the report ID from InputReportEvent.data.
 const devices = new Map([
   [0x0ce6, { usb: { report: 1, length: 63, offset: 15 }, bluetooth: { report: 49, length: 77, offset: 17 } }],
+  [0x0df2, { usb: { report: 1, length: 63, offset: 15 }, bluetooth: { report: 49, length: 77, offset: 17 } }],
   [0x05c4, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
   [0x09cc, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
 ]);
@@ -163,10 +164,16 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       device = selected;
       identity = padKey(pad);
 
-      // A DualShock 4 may send a short Bluetooth report without sensor data
-      // until its Bluetooth calibration feature report is requested.
-      if (selected.productId !== 0x0ce6 && typeof selected.receiveFeatureReport === 'function') {
-        try { await selected.receiveFeatureReport(0x05); } catch {}
+      // Sony controllers can send reduced Bluetooth input reports until the
+      // calibration feature report is requested. The same report ID is used
+      // by DualSense and DualShock 4 Bluetooth connections.
+      selected.addEventListener('inputreport', receive);
+      if (typeof selected.receiveFeatureReport === 'function') {
+        try {
+          await selected.receiveFeatureReport(0x05);
+        } catch (error) {
+          status('Connected, but the calibration report could not be read: ' + error.message);
+        }
       }
 
       if (typeof saved.invert !== 'boolean') {
@@ -174,7 +181,6 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
         sync();
       }
       persist();
-      selected.addEventListener('inputreport', receive);
       query('connect').textContent = 'Disconnect controller';
       status('Connected. Waiting for USB or Bluetooth motion reports; calibrate when the meter responds.');
     } catch (error) {
