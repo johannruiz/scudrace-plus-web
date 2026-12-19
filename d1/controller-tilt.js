@@ -113,8 +113,8 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
   function receive(event) {
     if (event.device !== device || document.hidden) return;
     reportCount++;
-    const now = performance.now();
-    const shouldLog = DEBUG && (now - lastReportDebug >= 1000 || reportCount === 1);
+    const debugNow = performance.now();
+    const shouldLog = DEBUG && (debugNow - lastReportDebug >= 1000 || reportCount === 1);
     const motion = decode(device.productId, event.reportId, event.data);
     if (shouldLog) {
       lastReportDebug = now;
