@@ -15,9 +15,9 @@ const wrap = value => ((value + 540) % 360) - 180;
 
 // Decode the motion fields shared by USB and Bluetooth input reports.
 // Bluetooth adds transport headers before the common sensor fields.
-export function decode(productId, reportId, data) {
+function inspectReport(productId, reportId, data) {
   const formats = devices.get(productId);
-  if (!formats) return null;
+  if (!formats) return { motion: null, reason: 'unsupported-product', format: null };
   // Some DS4-compatible Bluetooth controllers expose a 546-byte WebHID buffer,
   // even though the standard 0x11 report occupies only 77 bytes without its ID.
   // Accept that padded form only when every byte after the standard report is zero.
@@ -30,7 +30,7 @@ export function decode(productId, reportId, data) {
     }
     return true;
   });
-  if (!format) return null;
+  if (!format) return { motion: null, reason: 'report-format-or-length-mismatch', format: null };
 
   const offset = format.offset;
   const accelX = data.getInt16(offset + 6, true) / 8192;
@@ -39,12 +39,23 @@ export function decode(productId, reportId, data) {
   const gravity = Math.hypot(accelX, accelY, accelZ);
 
   // Reject incomplete reports and sensor values outside a plausible gravity range.
-  if (Math.hypot(accelX, accelY) < 0.25 || gravity < 0.5 || gravity > 1.5) return null;
-
+  const horizontalGravity = Math.hypot(accelX, accelY);
+  const motion = horizontalGravity < 0.25 || gravity < 0.5 || gravity > 1.5
+    ? null
+    : {
+        angle: Math.atan2(accelX, accelY) * 180 / Math.PI,
+        rate: -data.getInt16(offset + 4, true) / 16,
+      };
   return {
-    angle: Math.atan2(accelX, accelY) * 180 / Math.PI,
-    rate: -data.getInt16(offset + 4, true) / 16,
+    motion,
+    reason: motion ? null : 'acceleration-out-of-range',
+    format: { ...format },
+    sensor: { accelX, accelY, accelZ, horizontalGravity, gravity, gyroRaw: data.getInt16(offset + 4, true) },
   };
+}
+
+export function decode(productId, reportId, data) {
+  return inspectReport(productId, reportId, data).motion;
 }
 
 export function createControllerTilt(panel, { getPad, canDrive }) {
@@ -56,6 +67,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
   card.innerHTML = `<summary>Controller Tilt Steering (Experimental)</summary>
     <p>DualSense and DualShock 4 over USB or Bluetooth. Select your active controller first. Disconnect other Sony controllers during testing. Settings are saved automatically; reconnect and recalibrate each session.</p>
     <button type="button" data-connect>Connect controller</button>
+    <button type="button" data-export>Export debug log (.json)</button>
     <label><input type="checkbox" data-on> Enable controller tilt steering</label>
     <p data-status role="status">Disconnected</p>
     <button type="button" data-cal>Calibrate center</button>
@@ -113,12 +125,92 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
 
   let sumX = 0, sumY = 0, samples = 0;
   let reportCount = 0, lastReportDebug = 0, decodeMisses = 0;
+  const debugReports = [];
+  const MAX_DEBUG_REPORTS = 300;
+  let featureReportLog = null;
+  let lastDecodeDetails = null;
+
+  const bytesToArray = data => Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  const getGamepadSnapshot = () => {
+    const pad = getPad();
+    return pad ? {
+      id: pad.id,
+      index: pad.index,
+      mapping: pad.mapping,
+      connected: pad.connected,
+      axes: Array.from(pad.axes || []),
+      buttons: Array.from(pad.buttons || [], button => ({
+        value: button.value,
+        pressed: button.pressed,
+        touched: button.touched,
+      })),
+    } : null;
+  };
+
+  query('export').onclick = () => {
+    const payload = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      page: location.href,
+      visibilityState: document.visibilityState,
+      controller: device ? {
+        productName: device.productName,
+        vendorId: '0x' + device.vendorId.toString(16).padStart(4, '0'),
+        productId: '0x' + device.productId.toString(16).padStart(4, '0'),
+        opened: device.opened,
+        collections: device.collections?.map(collection => ({
+          usagePage: collection.usagePage,
+          usage: collection.usage,
+          inputReports: collection.inputReports?.map(report => ({
+            reportId: report.reportId,
+            items: report.items?.map(item => ({
+              reportSize: item.reportSize,
+              reportCount: item.reportCount,
+              usage: item.usages,
+              logicalMinimum: item.logicalMinimum,
+              logicalMaximum: item.logicalMaximum,
+            })),
+          })),
+          featureReports: collection.featureReports?.map(report => report.reportId),
+        })),
+      } : null,
+      gamepad: getGamepadSnapshot(),
+      counters: { received: reportCount, decodeMisses, captured: debugReports.length, captureLimit: MAX_DEBUG_REPORTS },
+      state: { identity, roll, center, lastReportAgeMs: Number.isFinite(last) ? performance.now() - last : null, calibrationSamples: samples, settings: { ...config } },
+      featureReport: featureReportLog,
+      lastDecodeDetails,
+      reports: debugReports,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'controller-tilt-debug-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status('Debug log exported: ' + debugReports.length + ' reports.');
+    debug('Debug log exported', { reports: debugReports.length, decodeMisses });
+  };
+
   function receive(event) {
     if (event.device !== device || document.hidden) return;
     reportCount++;
     const debugNow = performance.now();
     const shouldLog = DEBUG && (debugNow - lastReportDebug >= 1000 || reportCount === 1);
-    const motion = decode(device.productId, event.reportId, event.data);
+    const details = inspectReport(device.productId, event.reportId, event.data);
+    const motion = details.motion;
+    lastDecodeDetails = details;
+    debugReports.push({
+      sequence: reportCount,
+      elapsedMs: Math.round(performance.now()),
+      reportId: event.reportId,
+      byteLength: event.data.byteLength,
+      bytes: bytesToArray(event.data),
+      decode: details,
+      gamepad: getGamepadSnapshot(),
+    });
+    if (debugReports.length > MAX_DEBUG_REPORTS) debugReports.shift();
     if (shouldLog) {
       lastReportDebug = debugNow;
       const bytes = event.data;
@@ -130,6 +222,9 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
         prefix: Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, Math.min(26, bytes.byteLength))),
         tail: bytes.byteLength >= 4 ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset + bytes.byteLength - 4, 4)) : [],
         decoded: motion,
+        decodeReason: details.reason,
+        sensor: details.sensor,
+        format: details.format,
       });
     }
     if (!motion) {
@@ -228,6 +323,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       if (typeof selected.receiveFeatureReport === 'function') {
         try {
           const feature = await selected.receiveFeatureReport(0x05);
+          featureReportLog = feature ? { reportId: 0x05, byteLength: feature.byteLength, bytes: bytesToArray(feature) } : { reportId: 0x05, byteLength: 0, bytes: [] };
           debug('Feature report 0x05 received', { byteLength: feature?.byteLength, bytes: feature ? Array.from(new Uint8Array(feature.buffer, feature.byteOffset, Math.min(32, feature.byteLength))) : [] });
         } catch (error) {
           calibrationWarning = ' Calibration report unavailable: ' + error.message;
