@@ -7,7 +7,9 @@ const devices = new Map([
   [0x09cc, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
 ]);
 const DEBUG = true;
-const debug = (...args) => { if (DEBUG) console.debug('[Controller Tilt]', ...args); };
+// Use console.info so diagnostics remain visible when DevTools hides Verbose messages.
+const debug = (...args) => { if (DEBUG) console.info('[Controller Tilt]', ...args); };
+debug('Module evaluated');
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const wrap = value => ((value + 540) % 360) - 180;
 
@@ -46,6 +48,7 @@ export function decode(productId, reportId, data) {
 }
 
 export function createControllerTilt(panel, { getPad, canDrive }) {
+  debug('Creating controller tilt controls', { panelFound: !!panel });
   const card = document.createElement('details');
   card.style.gridColumn = '1/-1';
   card.style.order = '5';
@@ -171,6 +174,7 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
   }
 
   query('connect').onclick = async () => {
+    debug('Connect button clicked', { busy, hidAvailable: !!navigator.hid, currentDeviceConnected: !!device });
     if (busy) return;
     busy = true;
     try {
@@ -183,10 +187,14 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
         return;
       }
 
+      debug('Opening WebHID device picker');
       const [selected] = await navigator.hid.requestDevice({
         filters: [...devices.keys()].map(productId => ({ vendorId: 0x054c, productId })),
       });
-      if (!selected) return;
+      if (!selected) {
+        debug('WebHID device picker closed without a selection');
+        return;
+      }
 
       const pad = getPad();
       debug('HID device selected', {
