@@ -118,7 +118,7 @@ export class Daytona2Renderer {
       fragment: { module: comp, entryPoint: 'fs', targets: [{ format: this.format }] }, primitive: { topology: 'triangle-list' } });
     this.nearest = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    this.composeUniform = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.composeUniform = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.textureGroup = device.createBindGroup({ layout: this.r3dLayout0, entries: [{ binding: 0, resource: this.textureRam.createView() }] });
     this.secretSheet = false; this.fullTexture = false;
     this.drawData = new Float32Array(0);
@@ -176,9 +176,14 @@ export class Daytona2Renderer {
     this.device.pushErrorScope('out-of-memory');
     this.color = this.device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     this.depth = this.device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    // Reuse attachment views until their underlying textures are replaced.
+    this.colorView = this.color.createView();
+    this.depthView = this.depth.createView();
+    this.frontView ??= this.front.createView();
+    this.backView ??= this.back.createView();
     this.composeGroup = this.device.createBindGroup({ layout: this.composePipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: this.color.createView() }, { binding: 1, resource: this.front.createView() },
-      { binding: 2, resource: this.back.createView() }, { binding: 3, resource: this.nearest },
+      { binding: 0, resource: this.colorView }, { binding: 1, resource: this.frontView },
+      { binding: 2, resource: this.backView }, { binding: 3, resource: this.nearest },
       { binding: 4, resource: this.linear }, { binding: 5, resource: { buffer: this.composeUniform } }] });
     // Refused targets (refused above): made again at the next render.
     this.device.popErrorScope().then(e => { if (e && this.targetW === w && this.targetH === h) { this.targetW = 0; this.refused(`targets ${w}x${h}`, null, w * h * 12, e.message); } }, () => {});
@@ -352,13 +357,60 @@ export class Daytona2Renderer {
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== cw || this.canvas.height !== ch) { this.canvas.width = cw; this.canvas.height = ch; }
     const lay = computeLayout(cw, ch, this.widescreen && !this.classic ? Math.max(4 / 3, cw / ch) : 4 / 3);
-    const outW = this.classic ? SCREEN_W : Math.max(1, Math.round(lay.viewW * lay.scale * this.renderScale));
-    const outH = this.classic ? SCREEN_H : Math.max(1, Math.round(SCREEN_H * lay.scale * this.renderScale));
+    // Adapt only the 3D density, not the projected size or the 2D textures.
+    const now = performance.now(), dt = now - (this.drsLast || now);
+    this.drsLast = now;
+    // Proactive resolution budget, independent of thermal sensor availability.
+    // Manual override wins; Classic keeps its original fixed resolution.
+    const ceiling = this.classic || this.drsTest ? 1 : this.energyProfile === 'cool' ? 0.60 : this.energyProfile === 'balanced' ? 0.75 : 1;
+    const floor = Math.min(ceiling, Math.max(0.5, Math.min(1, this.drsFloor || 0.65)));
+    const mode = this.classic ? 'Classic (fixed)' : !this.drsEnabled ? 'Off' : this.drsTest ? 'Manual test' : 'Automatic';
+    // The arcade runs at roughly 57.524 fields/s. Measure render cadence, not GPU time.
+    if (dt > 0 && dt < 250 && !document.hidden) this.drsEMA = (this.drsEMA || dt)*0.94 + dt*0.06;
+    else if (dt >= 250 || document.hidden) { this.drsEMA = 0; this.drsAdjusted = now; }
+    if (mode !== this.drsMode) { this.drsMode = mode; this.drsScale = 1; this.drsAdjusted = now; }
+    if (mode === 'Off' || this.classic) this.drsScale = ceiling;
+    else if (mode === 'Manual test') this.drsScale = floor;
+    else {
+      this.drsScale = Math.min(ceiling, Math.max(floor, this.drsScale || 1));
+      const elapsed = now - (this.drsAdjusted || now);
+      if (this.drsEMA > 18.5 && elapsed >= 1000) {
+        this.drsScale = Math.max(floor, Math.round((this.drsScale - 0.05)*100)/100);
+        this.drsAdjusted = now;
+      } else if (this.drsEMA > 0 && this.drsEMA < 17.8 && elapsed >= 4500) {
+        this.drsScale = Math.min(ceiling, Math.round((this.drsScale + 0.05)*100)/100);
+        this.drsAdjusted = now;
+      }
+    }
+    const density = this.renderScale * this.drsScale;
+    const baseW = this.classic ? SCREEN_W : Math.max(1, Math.round(lay.viewW * lay.scale * density));
+    const baseH = this.classic ? SCREEN_H : Math.max(1, Math.round(SCREEN_H * lay.scale * density));
+    const aspect = lay.viewW / SCREEN_H;
+    const limit = Math.min(80, Math.max(0, this.overscanLimit || 0)) * Math.PI / 180;
+    // Overscan factors depend only on aspect and configured limit, not sensor angle.
+    let extent = this.dynamicOverscanExtent;
+    if (!extent || extent.aspect !== aspect || extent.limit !== limit) {
+      const ax = Math.min(limit, Math.atan(1/aspect)), ay = Math.min(limit, Math.atan(aspect));
+      extent = this.dynamicOverscanExtent = { aspect, limit,
+        x: Math.cos(ax)+Math.sin(ax)/aspect,
+        y: Math.cos(ay)+Math.sin(ay)*aspect };
+    }
+    const maxDim = device.limits.maxTextureDimension2D;
+    const outW = Math.min(maxDim, Math.ceil(baseW * extent.x));
+    const outH = Math.min(maxDim, Math.ceil(baseH * extent.y));
+    const overX = outW/baseW, overY = outH/baseH;
+    const padX = (outW-baseW)/2, padY = (outH-baseH)/2;
+    // Publish telemetry at 4 Hz; leave the validated overscan projection untouched.
+    if (!this.drsStats || now - (this.drsStatsAt || 0) >= 250) {
+      this.drsStatsAt = now;
+      this.drsStats = { scale: this.drsScale, effective: this.classic ? 1 : density,
+        width: baseW, height: baseH, outW, outH, fps: this.drsEMA ? 1000/this.drsEMA : 0, mode };
+    }
     this.ensureTargets(outW, outH);
     const vps = this.viewports || new Float32Array(0), n = vps.length / VIEWPORT_FLOATS;
     // Display interpolation: t from the previous scene (0) to this one (1); 1 = off.
     const t = this.interp && this.interpOK && this.gpuMode ? Math.min(1, Math.max(0, interpT)) : 1;
-    const sx = outW / lay.viewW, sy = outH / SCREEN_H, widen = lay.viewW / SCREEN_W;
+    const sx = baseW / lay.viewW, sy = baseH / SCREEN_H, widen = lay.viewW / SCREEN_W;
     // Build all draws first so their uniforms go up in one write.
     const draws = [];
     const firstPriority = n ? vps[0] : 0;
@@ -367,9 +419,10 @@ export class Daytona2Renderer {
       const v = { priority: vps[o], x: vps[o + 1], y: vps[o + 2], w: vps[o + 3], h: vps[o + 4], full: vps[o + 5] > 0.5,
         checker: vps[o + 6], framedSky: vps[o + 7] > 0.5, of: vps[o + 52], oc: vps[o + 53], tf: vps[o + 54], tc: vps[o + 55], o };
       const vx = v.full ? 0 : v.x + lay.gameX0, vw = v.full ? lay.viewW : v.w;
-      const rect = [vx * sx, v.y * sy, vw * sx, v.h * sy];
-      const x0 = Math.max(0, Math.floor(vx * sx)), y0 = Math.max(0, Math.floor(v.y * sy));
-      const scissor = [x0, y0, Math.max(0, Math.min(outW - x0, Math.round(vw * sx))), Math.max(0, Math.min(outH - y0, Math.round(v.h * sy)))];
+      const expand = v.full && !v.framedSky && v.h >= SCREEN_H-1 && v.y === 0;
+      const rect = expand ? [0, 0, outW, outH] : [vx*sx+padX, v.y*sy+padY, vw*sx, v.h*sy];
+      const x0 = Math.max(0, Math.floor(rect[0])), y0 = Math.max(0, Math.floor(rect[1]));
+      const scissor = [x0, y0, Math.max(0, Math.min(outW - x0, Math.ceil(rect[0]+rect[2])-x0)), Math.max(0, Math.min(outH - y0, Math.ceil(rect[1]+rect[3])-y0))];
       const uniform = new Float32Array(48);
       uniform.set(vps.subarray(o + 8, o + 24), 0);   // proj
       if (v.full && !v.framedSky) { uniform[0] /= widen; uniform[8] /= widen; }
@@ -395,6 +448,10 @@ export class Daytona2Renderer {
           if (!row) uniform[30] *= k;   // HUD shift is added in clip x after the projection
         }
       }
+      if (expand) {
+        for (let j=0; j<4; j++) { uniform[j*4] /= overX; uniform[j*4+1] /= overY; }
+        uniform[30] /= overX;
+      }
       for (let pass = 0; pass < 2; pass++) {
         const count = pass ? v.tc : v.oc, first = pass ? v.tf : v.of;
         if (!count) continue;
@@ -411,8 +468,13 @@ export class Daytona2Renderer {
       }
     }
     const need = Math.max(1, draws.length) * DRAW_STRIDE;
-    if (need > this.drawCapacity) {
-      this.drawBuffer?.destroy(); this.drawCapacity = Math.max(need * 2, 64 * DRAW_STRIDE);
+    // Keep modest headroom and reclaim a large idle draw allocation only
+    // after 600 consecutive rendered fields below one third of capacity.
+    this.drawLowFields = this.drawCapacity > 64 * DRAW_STRIDE && need * 3 < this.drawCapacity ? (this.drawLowFields || 0) + 1 : 0;
+    if (need > this.drawCapacity || this.drawLowFields >= 600) {
+      this.drawLowFields = 0;
+      this.drawBuffer?.destroy();
+      this.drawCapacity = Math.max(Math.ceil(need / DRAW_STRIDE * 1.5), 64) * DRAW_STRIDE;
       this.drawBuffer = this.makeBuffer('draws', this.drawCapacity, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       this.drawGroup = device.createBindGroup({ layout: this.r3dLayout1, entries: [{ binding: 0, resource: { buffer: this.drawBuffer, size: 192 } }] });
       this.drawData = new Float32Array(this.drawCapacity / 4);
@@ -431,25 +493,31 @@ export class Daytona2Renderer {
     let i = 0, firstPass = true;
     const ready = this.gpuMode ? !!this.pull.group : !!this.vertexBuffer;
     if (!draws.length || !ready) {
-      encoder.beginRenderPass({ colorAttachments: [{ view: this.color.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
-        depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } }).end();
+      encoder.beginRenderPass({ colorAttachments: [{ view: this.colorView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
+        depthStencilAttachment: { view: this.depthView, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } }).end();
     }
     while (i < draws.length && ready) {
       const priority = draws[i].v.priority;
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: this.color.createView(), loadOp: firstPass ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
-        depthStencilAttachment: { view: this.depth.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } });
+        colorAttachments: [{ view: this.colorView, loadOp: firstPass ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
+        depthStencilAttachment: { view: this.depthView, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } });
       firstPass = false;
       if (this.gpuMode) pass.setBindGroup(2, this.pull.group); else pass.setVertexBuffer(0, this.vertexBuffer);
       pass.setBindGroup(0, this.textureGroup);
       const pipes = this.gpuMode ? this.pullPipelines : { opaque: this.opaque, depth: this.transDepth, trans: this.translucent };
       // Opaque draws of the group first, then translucent (depth prepass, blend), as record_world.
+      let lastPipeline = null, lastView = null, lastScissor = null;
       for (const wanted of [0, 1]) {
         for (let j = i; j < draws.length && draws[j].v.priority === priority; j++) {
           const d = draws[j]; if (d.pass !== wanted) continue;
-          pass.setPipeline(pipes[d.kind]);
-          pass.setViewport(d.view[0], d.view[1], d.view[2], d.view[3], 0, 1);
-          pass.setScissorRect(d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
+          const pipeline = pipes[d.kind];
+          if (pipeline !== lastPipeline) { pass.setPipeline(pipeline); lastPipeline = pipeline; }
+          if (!lastView || d.view[0] !== lastView[0] || d.view[1] !== lastView[1] || d.view[2] !== lastView[2] || d.view[3] !== lastView[3]) {
+            pass.setViewport(d.view[0], d.view[1], d.view[2], d.view[3], 0, 1); lastView = d.view;
+          }
+          if (!lastScissor || d.scissor[0] !== lastScissor[0] || d.scissor[1] !== lastScissor[1] || d.scissor[2] !== lastScissor[2] || d.scissor[3] !== lastScissor[3]) {
+            pass.setScissorRect(d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]); lastScissor = d.scissor;
+          }
           pass.setBindGroup(1, this.drawGroup, [j * DRAW_STRIDE]);
           pass.draw(d.count, 1, d.first, 0);
         }
@@ -460,10 +528,19 @@ export class Daytona2Renderer {
     // Compose onto the canvas.
     const f = this.flags || {}, sv = this.scrollVp || [0, 0, 0, 0];
     const fx0 = f.scrollFull ? 0 : sv[0] + lay.gameX0, fw = f.scrollFull ? lay.viewW : sv[2];
-    const cu = new Float32Array([lay.viewW * lay.scale / cw, SCREEN_H * lay.scale / ch, lay.ox / cw, lay.oy / ch,
+    // Compute uniform rotation coefficients once per composed frame, not per pixel.
+    const ha = this.hudAngle || 0, sa = this.sceneAngle || 0;
+    const hc = Math.cos(ha), hs = Math.sin(ha);
+    const hAspect = (lay.viewW / SCREEN_H) * (SCREEN_W / lay.viewW);
+    const fit = Math.max(Math.abs(hc) + Math.abs(hs)/hAspect, Math.abs(hc) + Math.abs(hs)*hAspect);
+    const hudZoom = 1 + (1/fit - 1)*0.2;
+    const cu = this.composeData || (this.composeData = new Float32Array(40));
+    cu.set([lay.viewW * lay.scale / cw, SCREEN_H * lay.scale / ch, lay.ox / cw, lay.oy / ch,
       lay.gameX0 / lay.viewW, SCREEN_W / lay.viewW, f.backExtended ? 1 : 0, f.clipHud ? 1 : 0,
       f.pictureFill || 0, 0, 0, 0, ...(this.scrollFog || [0, 0, 0, 0]),
-      fx0 / lay.viewW, sv[1] / SCREEN_H, (fx0 + fw) / lay.viewW, (sv[1] + sv[3]) / SCREEN_H]);
+      fx0 / lay.viewW, sv[1] / SCREEN_H, (fx0 + fw) / lay.viewW, (sv[1] + sv[3]) / SCREEN_H,
+      ha, sa, lay.viewW / SCREEN_H, 0, overX, overY, 0, 0,
+      hc, hs, hudZoom, 0, Math.cos(sa), Math.sin(sa), 0, 0]);
     device.queue.writeBuffer(this.composeUniform, 0, cu);
     const rt1 = performance.now(), swap = this.context.getCurrentTexture(), rt2 = performance.now();
     const cp = encoder.beginRenderPass({ colorAttachments: [{ view: swap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
@@ -472,5 +549,16 @@ export class Daytona2Renderer {
     const rt3 = performance.now();
     this.timing = { build: rt1 - rt0, swap: rt2 - rt1, submit: rt3 - rt2 };
     this.stats.draws = draws.length;
+    if (this.performanceProbe) {
+      let vertices = 0;
+      for (const draw of draws) vertices += draw.count;
+      this.performanceProbe({ now: rt3, cpuMs: rt3-rt0, buildMs: rt1-rt0,
+        swapMs: rt2-rt1, submitMs: rt3-rt2, draws: draws.length, vertices,
+        width: baseW, height: baseH, targetWidth: outW, targetHeight: outH,
+        targetBytes: outW*outH*12, drawBufferBytes: this.drawCapacity || 0,
+        scale: density, drsScale: this.drsScale, energy: this.energyProfile || 'off',
+        manual: !!this.drsTest, classic: !!this.classic, hudAngle: this.hudAngle || 0,
+        sceneAngle: this.sceneAngle || 0, flags: {...f} });
+    }
   }
 }

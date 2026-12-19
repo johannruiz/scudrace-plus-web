@@ -33,3 +33,82 @@ html.mobile-gestures input:not([type=range]):not([type=checkbox]):not([type=radi
 .launch-throttle-track b{position:absolute;left:50%;bottom:calc(var(--launch-level)*1%);width:26px;height:10px;transform:translate(-50%,50%);border:1px solid #8bb8ff;border-radius:4px;background:#2366e8;box-shadow:0 1px 4px #0008}
 .touch-launch-throttle output{font:700 10px Arial,sans-serif;font-variant-numeric:tabular-nums}
 @media(orientation:landscape) and (max-height:500px){.touch-launch-throttle{bottom:calc(98px + env(safe-area-inset-bottom));height:108px}}
+
+/* Keep one native vertical scroll surface in mobile Touch controls. */
+html.mobile-gestures #settingsModal #inputPanel{
+  min-height:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;
+  overscroll-behavior-y:contain;
+}
+html.mobile-gestures #inputPanel #keyboardControls{height:auto;min-height:0;touch-action:pan-y}
+.touch-layout-editor{margin-top:16px;min-width:0}
+.touch-layout-editor p{font-size:12px;line-height:1.45}
+#touchControls.touch-layout-editing{display:block;pointer-events:auto}
+#touchControls.touch-layout-editing :is(.steering-pad,.touch-gears,[data-action="gas"],[data-action="brake"]){
+  cursor:grab;outline:2px dashed #a9ccff;outline-offset:2px;
+}
+#touchControls .touch-layout-bar:not([hidden]){
+  position:absolute;z-index:10;top:max(8px,env(safe-area-inset-top));left:50%;
+  transform:translateX(-50%);box-sizing:border-box;width:max-content;
+  max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;justify-content:center;
+  align-items:center;gap:6px;padding:6px;border-radius:8px;background:#111e;
+  color:#fff;font:600 12px/1.35 Arial,sans-serif;pointer-events:auto;
+}
+#touchControls .touch-layout-bar button{min-height:44px;padding:4px 10px}
+#touchControls .touch-layout-bar [data-save]{background:#2055ad;color:#fff}
+#touchControls .touch-layout-bar [role="status"]{flex-basis:100%;text-align:center}
+#touchControls.touch-layout-editing :is(.touch-top,.touch-service,.rotate-hint){visibility:hidden}
+/* The live editor replaces the legacy global size sliders and preview. */
+html.mobile-gestures #keyboardControls > :is(.touch-settings-grid,h2,.settings-intro){display:none}
+/* Anchor the inspector to the actual control; fade the card, tail and buttons together. */
+#touchControls .touch-layout-options:not([hidden]){
+  position:absolute;z-index:9;box-sizing:border-box;width:max-content;
+  max-width:min(300px,calc(100% - 16px));display:grid;justify-items:center;gap:4px;
+  padding:7px 9px;border:2px solid #27344a;border-radius:12px;background:#f4f8fc;
+  color:#182337;font:600 12px/1.3 Arial,sans-serif;pointer-events:auto;
+  opacity:1;transition:opacity 160ms ease;
+}
+#touchControls .touch-layout-options::after{
+  content:"";position:absolute;left:var(--bubble-tail,50%);width:10px;height:10px;
+  background:#f4f8fc;border:solid #27344a;border-width:0 2px 2px 0;
+  transform:translateX(-50%) rotate(45deg);pointer-events:none;
+}
+#touchControls .touch-layout-options[data-side="above"]::after{bottom:-7px}
+#touchControls .touch-layout-options[data-side="below"]::after{top:-7px;transform:translateX(-50%) rotate(225deg)}
+#touchControls .touch-layout-options[data-side="left"]::after{
+  top:var(--bubble-tail,50%);left:auto;right:-7px;transform:translateY(-50%) rotate(-45deg);
+}
+#touchControls .touch-layout-options[data-side="right"]::after{
+  top:var(--bubble-tail,50%);left:-7px;transform:translateY(-50%) rotate(135deg);
+}
+#touchControls .touch-layout-options.is-collapsed{opacity:0;pointer-events:none}
+#touchControls .touch-layout-options.is-moving{opacity:0;pointer-events:none}
+#touchControls .touch-layout-options.is-moving *{pointer-events:none}
+#touchControls [data-options]{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
+#touchControls .touch-layout-option:not([hidden]){display:flex;align-items:center;gap:4px}
+#touchControls .touch-layout-options button{
+  padding:3px 6px;min-width:44px;min-height:44px;opacity:1;
+  color:#182337;background:#e4edf8;border:1px solid #9aacc4;
+}
+#touchControls.touch-layout-editing .touch-layout-selected{outline:2px solid #fff;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){#touchControls .touch-layout-options:not([hidden]){transition:none}}
+
+/* Keep the extra touch toolbar button reachable on narrow portrait screens. */
+.touch-controls .touch-top #touchFullscreenBtn{font-size:calc(18px * var(--touch-button-scale))}
+@media(max-width:430px) and (orientation:portrait){
+  .touch-controls .touch-top{flex-wrap:wrap}
+  .touch-controls .touch-service{top:calc(122px * max(1,var(--touch-button-scale)))}
+}
+
+/* Calibration preview uses the same signed steering axis as the game. */
+.tilt-calibration{margin:8px 0 12px}
+.tilt-calibration .tilt-ready{background:#17653b;border-color:#17653b;color:#fff;font-weight:700}
+.tilt-calibration .tilt-ready:disabled{opacity:.65}
+.tilt-meter{position:relative;box-sizing:border-box;height:12px;width:43.75%;margin:12px auto;
+  border-radius:8px;background:#4b9dff;overflow:hidden}
+.tilt-meter::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff}
+.tilt-meter-marker{position:absolute;left:50%;top:0;bottom:0;width:5px;background:#000;transform:translateX(-50%)}
+
+/* Dynamic HUD: independent rotation preserves layout transforms. */
+#touchControls button, #touchGear, #soundBtn, #fullscreenBtn {
+  rotate: var(--dynamic-hud-angle, 0deg);
+}

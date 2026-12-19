@@ -22,8 +22,8 @@ export function model3Buttons(bits) {
 }
 
 export class Controls {
-  constructor({ keyboard, controller, wheel, touch, settings, blocked = () => false, onGear = () => {} }) {
-    Object.assign(this, { keyboard, controller, wheel, touch, settings, blocked, onGear });
+  constructor({ keyboard, controller, wheel, touch, settings, controllerTilt = () => null, blocked = () => false, onGear = () => {} }) {
+    Object.assign(this, { keyboard, controller, wheel, touch, settings, controllerTilt, blocked, onGear });
     this.gear = 0; this.enabled = true;
   }
   setGear(g) { const v = Math.max(0, Math.min(4, g)); if (v !== this.gear) { this.gear = v; this.onGear(v); } }
@@ -33,7 +33,11 @@ export class Controls {
     let pad;
     if (wheel.active) pad = wheel;
     else if (this.blocked()) { this.controller.resetEdges(); pad = { steer: 0, accel: 0, brake: 0, buttons: 0, shift: 0, gear: null }; }
-    else pad = this.controller.read(this.settings.joystickSensitivity, this.settings.joystickDeadzone);
+    else {
+        pad = this.controller.read(this.settings.joystickSensitivity, this.settings.joystickDeadzone);
+        const motion = this.controllerTilt();
+        if (motion) pad.steer = motion.read(pad.steer);
+      }
     if (pad.gear) this.setGear(pad.gear); else if (pad.shift) this.shift(pad.shift);
     if (wheel.active) this.controller.resetEdges();
     const phone = this.touch.read();

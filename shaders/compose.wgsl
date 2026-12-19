@@ -12,6 +12,10 @@ struct Compose {
   fill: vec4<f32>,                       // x: picture background fill (0, 1, 2)
   scroll_fog: vec4<f32>,                 // rgb, amount
   scroll_rect: vec4<f32>,                // x0, y0, x1, y1 in view fractions
+  rotation: vec4<f32>, // HUD radians, scene radians, view aspect, reserved
+  overscan: vec4<f32>,
+  hud_coeff: vec4<f32>, // cosine, sine, scale, reserved
+  scene_coeff: vec4<f32>, // cosine, sine, reserved, reserved
 };
 @group(0) @binding(0) var scene3d: texture_2d<f32>;
 @group(0) @binding(1) var front_tex: texture_2d<f32>;
@@ -28,11 +32,27 @@ struct VOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>
 }
 const SIZE_X = 496.0; const BACK_MARGIN = 200.0; const BACK_X = 896.0;
 
+// Inverse sampling in physical pixel proportions, not normalized square UVs.
+fn rotate_uv(uv: vec2<f32>, coeff: vec2<f32>, aspect: f32, zoom: f32) -> vec2<f32> {
+  let d = (uv - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0) / zoom;
+  let c = coeff.x; let s = coeff.y;
+  return vec2<f32>(c*d.x + s*d.y, -s*d.x + c*d.y) / vec2<f32>(aspect, 1.0) + vec2<f32>(0.5);
+}
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
   let p = (i.uv - pc.offset) / pc.scale;
   var c = vec3<f32>(0.0);
   // Sample unconditionally (uniform control flow for implicit derivatives).
-  let s = textureSampleLevel(scene3d, linear3d, clamp(p, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+  let a = pc.rotation.y;
+  let aspect = pc.rotation.z;
+  // Preserve original scene scale at every rotation angle.
+  var world = p;
+  if (abs(a) > 0.00001) { world = rotate_uv(p, pc.scene_coeff.xy, aspect, 1.0); }
+  world = (world - vec2<f32>(0.5)) / pc.overscan.xy + vec2<f32>(0.5);
+  var s = textureSampleLevel(scene3d, linear3d, clamp(world, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+  // Do not stretch edge pixels into uncovered corners.
+  if (abs(a) > 0.00001 && (any(world < vec2<f32>(0.0)) || any(world > vec2<f32>(1.0)))) {
+    s = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
   var q = vec2<f32>((p.x - pc.layer2d.x) / pc.layer2d.y, p.y);
   let edge = vec2<f32>((q.x * SIZE_X + BACK_MARGIN) / BACK_X, q.y);
   let qb = vec2<f32>(clamp(edge.x, 0.5 / BACK_X, 1.0 - 0.5 / BACK_X), q.y);
@@ -44,7 +64,15 @@ const SIZE_X = 496.0; const BACK_MARGIN = 200.0; const BACK_X = 896.0;
   // layer that is not extended (title screen), leaving the sides black.
   let edge_in = vec2<f32>(clamp(edge.x, (BACK_MARGIN + 0.5) / BACK_X, (BACK_MARGIN + SIZE_X - 0.5) / BACK_X), q.y);
   let fill_s = textureSampleLevel(back_tex, nearest, edge_in, 0.0);
-  let front_s = textureSampleLevel(front_tex, nearest, q, 0.0);
+  var hq = q;
+  var hud_inside = inside_43;
+  if (pc.flags.y > 0.5 && abs(pc.rotation.x) > 0.00001) {
+    let hAspect = aspect * pc.layer2d.y;
+    // Same V1.6 compensation, evaluated once on the CPU.
+    hq = rotate_uv(vec2<f32>((p.x - pc.layer2d.x)/pc.layer2d.y, p.y), pc.hud_coeff.xy, hAspect, pc.hud_coeff.z);
+    hud_inside = all(hq >= vec2<f32>(0.0)) && all(hq <= vec2<f32>(1.0));
+  }
+  let front_s = textureSampleLevel(front_tex, nearest, clamp(hq, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
   if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) {
     var back = vec4<f32>(0.0);
     if (pc.flags.x > 0.5 || inside_43 || pc.fill.x > 0.5) {
@@ -52,7 +80,7 @@ const SIZE_X = 496.0; const BACK_MARGIN = 200.0; const BACK_X = 896.0;
       if (pc.fill.x > 0.5 && !inside_43) { back += fill_s * (1.0 - back.a); }
     }
     var front = vec4<f32>(0.0);
-    if (pc.flags.y < 0.5 || inside_43) { front = front_s; }
+    if (pc.flags.y < 0.5 || hud_inside) { front = front_s; }
     let in_fog = all(p >= pc.scroll_rect.xy) && all(p < pc.scroll_rect.zw);
     if (in_fog && pc.scroll_fog.a > 0.0) { back = vec4<f32>(mix(back.rgb, pc.scroll_fog.rgb, pc.scroll_fog.a), back.a); }
     c = back.rgb * (1.0 - s.a) + s.rgb;

@@ -25,6 +25,7 @@ import { startRumbleLog } from './rumble-log.js';
 import { createWheelControls } from './d1/wheel-controls.js';
 import { mountFfbHelper } from './ffb-helper-ui.js';
 import { createTouchControls } from './d1/touch.js';
+import { createTouchLayout } from './d1/touch-layout.js';
 import { mountMenuGamepad } from './d1/menu-gamepad.js';
 import { createGamepadHome } from './d1/gamepad-home.js';
 import { protectTouchSurface } from './d1/touch-guard.js';
@@ -100,13 +101,95 @@ window.addEventListener('gamepaddisconnected', () => rumble.disconnect());
 const controllerControls = createControllerControls($('controllerControls'), { storage, reservedIds: () => wheelControls.reservedIds(), wheelPad: () => wheelControls.feedbackPad() });
 const keyboardControls = createKeyboardControls($('keyboardControls'), { held, storage, settings, mobile, onSetting: changeSetting });
 if (mobile) $('inputTabLabel').textContent = 'Touch controls';
+const touchLayout = mobile ? createTouchLayout($('keyboardControls'), $('touchControls'), storage, {
+  enter() {
+    // Use the real arcade viewport. Keep inputs disabled while the picture runs.
+    if (!started || !running || outOfRace || sessionKind !== 'single' || $('overlay').hidden) return false;
+    controls.enabled = false;
+    controls.clear();
+    held.clear();
+    $('overlay').hidden = true;
+    html.classList.remove('launcher-open');
+    host.setPaused(false);
+    return true;
+  },
+  exit() {
+    host.setPaused(true);
+    controls.clear();
+    held.clear();
+    $('overlay').hidden = false;
+    html.classList.add('launcher-open');
+  },
+}) : null;
 const touch = createTouchControls($('touchControls'), {
-  isRunning: () => running && $('overlay').hidden,
+  isRunning: () => running && $('overlay').hidden && !touchLayout?.editing,
   shift: amount => controls.shift(amount), menu: () => openMenu(), sound: () => toggleSound(),
   settings: () => { const p = $('touchControls').querySelector('.touch-service'); p.hidden = !p.hidden; },
 });
-const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch, settings,
-  blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
+// Optional input is not part of the engine's startup dependency graph.
+let touchTilt = null, controllerTilt = null;
+let sharedControllerHud = null;
+function refreshSharedControllerHud() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('scudplus-tilt-preferences-v1') || '{}') || {};
+    sharedControllerHud = saved.hud === true ? saved : null;
+  } catch { sharedControllerHud = null; }
+}
+refreshSharedControllerHud();
+document.addEventListener('change', refreshSharedControllerHud);
+window.addEventListener('storage', refreshSharedControllerHud);
+console.info("[Controller Tilt] Requesting module import.");
+void import("./d1/controller-tilt.js?v=exp21").then(({createControllerTilt}) => {
+  console.info("[Controller Tilt] Module imported; mounting controls.", {
+    panelFound: !!$("controllerFeelContent"),
+    gamepadApiAvailable: typeof navigator.getGamepads === "function",
+    webHidAvailable: !!navigator.hid,
+  });
+  controllerTilt = createControllerTilt($("controllerFeelContent"), {getPad: () => controllerControls.getPad(), canDrive: () => running && $("overlay").hidden && !touchLayout?.editing && !wheelControls.selection()?.active && !menuControls?.blocksGameplay() && document.hasFocus()});
+  console.info("[Controller Tilt] Controls mounted.", { controllerTiltAvailable: !!controllerTilt });
+}).catch(error => console.error("[Controller Tilt] Module import or initialization failed:", error));
+// Visual rotation is independent of the steering axis and calibration.
+let hudAngle = 0, hudTime = 0;
+function updateDynamicHud(now) {
+  const active = running && $('overlay').hidden && !touchLayout?.editing;
+  const config = active ? (controllerTilt?.active ? controllerTilt.hudRotation(sharedControllerHud) : touchTilt?.hudRotation()) : null;
+  const dt = Math.min(100, Math.max(0, now - (hudTime || now)));
+  hudTime = now;
+  hudAngle = config ? hudAngle + (config.angle - hudAngle) * (1 - Math.exp(-dt / 100)) : 0;
+  if (renderer) {
+    renderer.overscanLimit = config?.scene ? config.limit : 0;
+    renderer.hudAngle = hudAngle * Math.PI / 180;
+    renderer.sceneAngle = config?.scene ? renderer.hudAngle : 0;
+  }
+  // Avoid redundant style invalidation; keep renderer angles at full precision.
+  const cssAngle = Math.abs(hudAngle) < 0.05 ? 0 : Math.round(hudAngle * 10) / 10;
+  if (updateDynamicHud.lastCssAngle !== cssAngle) {
+    updateDynamicHud.lastCssAngle = cssAngle;
+    document.documentElement.style.setProperty('--dynamic-hud-angle', `${cssAngle}deg`);
+  }
+  requestAnimationFrame(updateDynamicHud);
+}
+requestAnimationFrame(updateDynamicHud);
+
+if (mobile) {
+  void import('./d1/touch-tilt.js').then(({ createTouchTilt }) => {
+    touchTilt = createTouchTilt($('keyboardControls'));
+  }).catch(error => console.warn('Tilt steering unavailable:', error));
+}
+const drivingTouch = mobile ? {
+  clear: touch.clear,
+  updateLaunch: touch.updateLaunch,
+  read() {
+    const state = touch.read();
+    // A held steering pad wins even when the thumb is centered.
+    if (!touchTilt || controllerTilt?.active || touch.steeringHeld || !running || !$('overlay').hidden || touchLayout?.editing) return state;
+    const steer = touchTilt.read();
+    touch.paintTilt(steer);
+    return { ...state, steer };
+  },
+} : touch;
+const controls = new Controls({ keyboard: keyboardControls, controller: controllerControls, wheel: wheelControls, touch: drivingTouch, settings,
+  controllerTilt: () => controllerTilt, blocked: () => menuControls?.blocksGameplay(), onGear: g => { $('touchGear').textContent = g ? String(g) : 'N'; } });
 protectTouchSurface(document.querySelector('.arcade'), { mobile });
 html.classList.toggle('touch-device', navigator.maxTouchPoints > 0 || matchMedia('(any-pointer:coarse)').matches);
 
@@ -158,11 +241,78 @@ function syncSettings() {
   keyboardControls.sync();
   $('touchControls').style.setProperty('--touch-button-scale', settings.touchButtonScale);
   $('touchControls').style.setProperty('--touch-steering-width', settings.touchSteeringWidth);
+  touchLayout?.sync();
 }
 function changeSetting(key, value) { settings[key] = value; syncSettings(); saveSettings(storage, settings); }
 for (const [key, id] of SLIDERS) $(id).addEventListener('input', e => changeSetting(key, Number(e.target.value) / 100));
 for (const id of ['vibrationEnabled', 'settingsVibrationEnabled']) $(id).addEventListener('change', e => changeSetting('vibrationEnabled', e.target.checked));
 for (const r of document.querySelectorAll('[name="displayMode"]')) r.addEventListener('change', e => { if (e.target.checked) { display.mode = e.target.value; applyDisplay(); } });
+// The existing manual render scale is the ceiling, never overwritten by DRS.
+// Optional diagnostics: failure to load must not prevent engine startup.
+void import('./d1/performance-diagnostics.js?v=113').then(({mountDiagnostics}) => {
+  mountDiagnostics($('experimentalPanel'), () => renderer);
+}).catch(error => console.warn('Performance diagnostics unavailable:', error));
+const drsAnchor = document.querySelector('[name="renderScale"]');
+if (drsAnchor) {
+  const drs = document.createElement('fieldset');
+  drs.innerHTML = `<legend>Dynamic internal resolution (experimental)</legend>
+    <label><input type="checkbox" data-drs> Enable dynamic resolution</label>
+    <p><label>Minimum resolution <input type="range" min="50" max="100" step="5" value="65" data-floor> <output data-floor-out>65%</output></label></p>
+    <label><input type="checkbox" data-drs-test> Manual override (fixed internal resolution)</label>
+    <p><label>Energy saving <select data-energy><option value="off">Off</option><option value="balanced">Balanced (75% ceiling)</option><option value="cool">Cool (60% ceiling)</option></select></label></p>
+    <small>Reduces 3D pixel workload proactively, without changing game speed. Not a temperature sensor. Manual override remains authoritative.</small>
+    <p data-current>Current scale: waiting for renderer</p>
+    <small>Enhanced mode only. Automatic target: 57.5 rendered frames/s. Manual resolution remains the ceiling.</small>`;
+  drsAnchor.closest('fieldset')?.after(drs);
+  if (!drs.isConnected) drsAnchor.closest('label')?.after(drs);
+  const enabled = drs.querySelector('[data-drs]'), floor = drs.querySelector('[data-floor]');
+  const drsTestControl = drs.querySelector('[data-drs-test]');
+  const drsCurrent = drs.querySelector('[data-current]');
+  const energy = drs.querySelector('[data-energy]');
+  try { const saved = localStorage.getItem('scud-energy-v1'); if (['off','balanced','cool'].includes(saved)) energy.value = saved; } catch {}
+  energy.addEventListener('change', () => { try { localStorage.setItem('scud-energy-v1', energy.value); } catch {} });
+  // Store user preferences, never the adaptive controller's transient scale.
+  const drsKey = 'scudplus-drs-v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(drsKey) || '{}') || {};
+    enabled.checked = saved.enabled === true;
+    drsTestControl.checked = saved.manual === true;
+    if (typeof saved.floor === 'number' && Number.isFinite(saved.floor)) {
+      floor.value = String(Math.max(50, Math.min(100, Math.round(saved.floor/5)*5)));
+    }
+  } catch { /* Storage may be unavailable. */ }
+  function syncDrsPreferences() {
+    drs.querySelector('[data-floor-out]').textContent = floor.value + '%';
+    if (renderer) {
+      renderer.drsEnabled = enabled.checked || drsTestControl.checked;
+      renderer.drsFloor = Number(floor.value)/100;
+      renderer.drsTest = drsTestControl.checked;
+    }
+  }
+  function saveDrsPreferences() {
+    syncDrsPreferences();
+    try { localStorage.setItem(drsKey, JSON.stringify({enabled: enabled.checked, manual: drsTestControl.checked, floor: Number(floor.value)})); } catch {}
+  }
+  enabled.addEventListener('change', saveDrsPreferences);
+  drsTestControl.addEventListener('change', saveDrsPreferences);
+  floor.addEventListener('input', syncDrsPreferences);
+  floor.addEventListener('change', saveDrsPreferences);
+  syncDrsPreferences();
+  setInterval(() => {
+    if (!renderer) return;
+    renderer.drsEnabled = enabled.checked || drsTestControl.checked;
+    renderer.drsFloor = Number(floor.value) / 100;
+    renderer.drsTest = drsTestControl.checked;
+    renderer.energyProfile = energy.value;
+    // Keep controls synchronized, but do not format hidden or unchanged telemetry.
+    if (!drs.getClientRects().length) return;
+    const stats = renderer.drsStats;
+    if (stats && stats === drsCurrent.lastStats) return;
+    drsCurrent.lastStats = stats;
+    const text = stats ? `Current scale: ${Math.round(stats.scale*100)}% | Effective: ${Math.round(stats.effective*100)}% | ${stats.width} x ${stats.height} | Target buffer: ${stats.outW} x ${stats.outH} | Render cadence: ${stats.fps.toFixed(1)} FPS | ${stats.mode}` : 'Current scale: waiting for renderer';
+    if (drsCurrent.textContent !== text) drsCurrent.textContent = text;
+  }, 250);
+}
 for (const r of document.querySelectorAll('[name="renderScale"]')) r.addEventListener('change', e => { if (e.target.checked) { display.scale = Number(e.target.value); applyDisplay(); } });
 for (const r of document.querySelectorAll('[name="displayMotion"]')) r.addEventListener('change', e => { if (e.target.checked) { display.motion = e.target.value; applyDisplay(); } });
 syncSettings(); applyDisplay();
@@ -199,6 +349,7 @@ setInterval(() => {
   const now = performance.now(), devices = connectedDevices();
   controllerControls.update(devices, now, visible && !$('controllerPanel').hidden, settings.joystickSensitivity, settings.joystickDeadzone);
   keyboardControls.update(now, visible && !$('inputPanel').hidden);
+  if (visible && !$('controllerPanel').hidden) controllerTilt?.update(now);
   menuControls?.update(now); gamepadHome.update();
 }, 33);
 
@@ -238,7 +389,94 @@ async function resumeGame() {
 }
 $('closeBtn').addEventListener('click', () => resumeGame());
 $('menuBtn').addEventListener('click', () => openMenu());
-$('fullscreenBtn').addEventListener('click', () => document.fullscreenElement ? document.exitFullscreen?.() : html.requestFullscreen?.());
+const fullscreenButton = $('fullscreenBtn');
+const touchFullscreenButton = $('touchFullscreenBtn');
+const fullscreenAvailable = document.fullscreenEnabled &&
+  typeof html.requestFullscreen === 'function' && typeof document.exitFullscreen === 'function';
+
+function syncFullscreenButtons() {
+  const label = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen';
+  for (const button of [fullscreenButton, touchFullscreenButton]) {
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+}
+
+const fullscreenOrientation = window.screen.orientation;
+let landscapeRequested = false;
+let fullscreenTransition = false;
+
+function releaseFullscreenOrientation() {
+  if (!landscapeRequested) return;
+  landscapeRequested = false;
+  try { fullscreenOrientation?.unlock?.(); } catch { /* Already unlocked by the browser. */ }
+}
+
+function onFullscreenChange() {
+  if (!document.fullscreenElement) releaseFullscreenOrientation();
+  syncFullscreenButtons();
+}
+
+async function toggleFullscreen() {
+  if (!fullscreenAvailable || fullscreenTransition) return;
+  fullscreenTransition = true;
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      releaseFullscreenOrientation();
+      return;
+    }
+    await html.requestFullscreen({ navigationUI: 'hide' });
+    if (!mobile || document.fullscreenElement !== html || typeof fullscreenOrientation?.lock !== 'function') return;
+    try {
+      landscapeRequested = true;
+      // Either landscape side is allowed when supported by the browser and OS.
+      void fullscreenOrientation.lock('landscape').catch(() => {});
+    } catch { /* Keep fullscreen even if the orientation request fails. */ }
+  } catch (error) {
+    console.warn('Could not toggle fullscreen:', error);
+  } finally {
+    fullscreenTransition = false;
+  }
+}
+fullscreenButton.disabled = !fullscreenAvailable;
+touchFullscreenButton.hidden = !fullscreenAvailable;
+fullscreenButton.addEventListener('click', toggleFullscreen);
+// The arcade suppresses native touch gestures, so use the trusted touch release.
+// A touch pointerdown does not grant the activation required by requestFullscreen.
+let lastTouchRelease = -Infinity;
+touchFullscreenButton.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+  lastTouchRelease = performance.now();
+  if (touchFullscreenButton.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+    void toggleFullscreen();
+  }
+});
+touchFullscreenButton.addEventListener('click', event => {
+  if (event.pointerType === 'touch' || event.pointerType === 'pen' ||
+      (event.detail > 0 && !event.pointerType && performance.now() - lastTouchRelease < 800)) return;
+  void toggleFullscreen();
+});
+document.addEventListener('fullscreenchange', onFullscreenChange);
+syncFullscreenButtons();
+
+if (mobile) {
+  // The browser rotates the canvas and DOM HUD together. A 180-degree change
+  // can leave viewport dimensions unchanged, so do not rely on resize alone.
+  const readScreenAngle = () => fullscreenOrientation?.angle ?? window.orientation ?? 0;
+  let hudAngle = readScreenAngle();
+  const refreshMobileHUD = () => {
+    const nextAngle = readScreenAngle();
+    if (nextAngle === hudAngle) return;
+    hudAngle = nextAngle;
+    touch.clear();
+    touchLayout?.refreshViewport();
+    // Refresh again after the browser has settled the rotated viewport.
+    requestAnimationFrame(() => touchLayout?.sync());
+  };
+  fullscreenOrientation?.addEventListener('change', refreshMobileHUD);
+  window.addEventListener('orientationchange', refreshMobileHUD);
+}
 // Sound buttons (corner and touch): the icon shows the state, as in Daytona USA Web (2026-11-12).
 function updateSoundControls() {
   const label = audio.muted ? 'Unmute sound' : 'Mute sound';
