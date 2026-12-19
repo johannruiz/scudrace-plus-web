@@ -28,24 +28,35 @@ function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function parseBluetoothCalibration(data) {
-  if (!data || data.byteLength !== 41 || data.getUint8(0) !== 0x05) {
+function parseDs4Calibration(data) {
+  if (!data || ![37, 41].includes(data.byteLength)) {
+    return { calibration: null, reason: 'unexpected-feature-report-length' };
+  }
+  const reportId = data.getUint8(0);
+  if ((reportId === 0x05 && data.byteLength !== 41) ||
+      (reportId === 0x02 && data.byteLength !== 37) ||
+      ![0x02, 0x05].includes(reportId)) {
     return { calibration: null, reason: 'unexpected-feature-report-format' };
   }
-  const bytes = Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-  const expectedCrc = (bytes[37] | (bytes[38] << 8) | (bytes[39] << 16) | (bytes[40] << 24)) >>> 0;
-  const actualCrc = crc32([0xa3, ...bytes.slice(0, 37)]);
-  if (actualCrc !== expectedCrc) {
-    return { calibration: null, reason: 'feature-report-crc-mismatch', expectedCrc, actualCrc };
+
+  let actualCrc = null;
+  let expectedCrc = null;
+  if (reportId === 0x05) {
+    const bytes = Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    expectedCrc = (bytes[37] | (bytes[38] << 8) | (bytes[39] << 16) | (bytes[40] << 24)) >>> 0;
+    actualCrc = crc32([0xa3, ...bytes.slice(0, 37)]);
+    if (actualCrc !== expectedCrc) {
+      return { calibration: null, reason: 'feature-report-crc-mismatch', expectedCrc, actualCrc };
+    }
   }
 
   const s16 = offset => readInt16LE(data, offset);
   const gyroSpeed2x = s16(19) + s16(21);
   const gyro = {
-    // Bluetooth calibration stores all positive endpoints first, followed
-    // by all negative endpoints. The steering axis is the third (roll) axis.
     bias: s16(5),
-    plus: s16(11),
+    // USB 0x02 interleaves each axis' positive/negative endpoints.
+    // Bluetooth 0x05 groups all positive endpoints before negatives.
+    plus: s16(reportId === 0x05 ? 11 : 15),
     minus: s16(17),
     speed2x: gyroSpeed2x,
   };
@@ -55,13 +66,18 @@ function parseBluetoothCalibration(data) {
     return { bias: plus - (plus - minus) / 2, plus, minus, range: plus - minus };
   });
 
-  if (!gyroSpeed2x || !gyro.plus || !gyro.minus || gyro.plus === gyro.minus ||
+  if (!gyroSpeed2x || gyro.plus === gyro.minus ||
       accelerometer.some(axis => !Number.isFinite(axis.range) || Math.abs(axis.range) < 100)) {
-    return { calibration: null, reason: 'invalid-calibration-values' };
+    return { calibration: null, reason: 'invalid-calibration-values', expectedCrc, actualCrc };
   }
   return {
-    calibration: { source: 'DualShock 4 Bluetooth Feature Report 0x05', gyro, accelerometer, crc32: actualCrc },
+    calibration: {
+      source: reportId === 0x05 ? 'DualShock 4 Bluetooth Feature Report 0x05' : 'DualShock 4 USB Feature Report 0x02',
+      gyro, accelerometer, crc32: actualCrc,
+    },
     reason: null,
+    expectedCrc,
+    actualCrc,
   };
 }
 
@@ -399,24 +415,45 @@ export function createControllerTilt(panel, { getPad, canDrive }) {
       selected.addEventListener('inputreport', receive);
       let calibrationWarning = '';
       if (typeof selected.receiveFeatureReport === 'function') {
-        try {
-          const feature = await selected.receiveFeatureReport(0x05);
-          featureReportLog = feature ? { reportId: 0x05, byteLength: feature.byteLength, bytes: bytesToArray(feature) } : { reportId: 0x05, byteLength: 0, bytes: [] };
-          const parsed = parseBluetoothCalibration(feature);
-          sensorCalibration = parsed.calibration;
-          calibrationDiagnostics = {
-            applied: !!sensorCalibration,
-            reason: parsed.reason,
-            expectedCrc: parsed.expectedCrc,
-            actualCrc: parsed.actualCrc,
-          };
-          debug('Feature report 0x05 calibration', {
-            ...calibrationDiagnostics,
-            calibration: sensorCalibration,
-            byteLength: feature?.byteLength,
-          });
-        } catch (error) {
-          calibrationWarning = ' Calibration report unavailable: ' + error.message;
+        const attempts = [];
+        for (const reportId of [0x05, 0x02]) {
+          try {
+            const feature = await selected.receiveFeatureReport(reportId);
+            if (!feature) {
+              attempts.push({ reportId, reason: 'empty-feature-report' });
+              continue;
+            }
+            const parsed = parseDs4Calibration(feature);
+            attempts.push({
+              reportId,
+              byteLength: feature.byteLength,
+              bytes: bytesToArray(feature),
+              reason: parsed.reason,
+              applied: !!parsed.calibration,
+              expectedCrc: parsed.expectedCrc,
+              actualCrc: parsed.actualCrc,
+            });
+            if (parsed.calibration) {
+              sensorCalibration = parsed.calibration;
+              break;
+            }
+          } catch (error) {
+            attempts.push({ reportId, error: error.message });
+          }
+        }
+        featureReportLog = attempts;
+        calibrationDiagnostics = {
+          applied: !!sensorCalibration,
+          source: sensorCalibration?.source || null,
+          reason: sensorCalibration ? null : attempts.map(item => item.reason || item.error).filter(Boolean).join('; ') || 'calibration-unavailable',
+        };
+        debug('Controller sensor calibration', {
+          ...calibrationDiagnostics,
+          calibration: sensorCalibration,
+          attempts: attempts.map(({ bytes, ...item }) => item),
+        });
+        if (!sensorCalibration) {
+          calibrationWarning = ' Sensor calibration unavailable; using default DS4 scaling.';
         }
       }
 
