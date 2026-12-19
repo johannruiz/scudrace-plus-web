@@ -1,30 +1,266 @@
-// Experimental USB Sony motion, WebHID report ID excluded from payload.
-const offsets=new Map([[0x0ce6,15],[0x05c4,12],[0x09cc,12]]);
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wrap=v=>((v+540)%360)-180;
-export function decode(id,report,data){const o=offsets.get(id);if(o===undefined||report!==1||data.byteLength!==63)return null;
- const x=data.getInt16(o+6,true)/8192,y=data.getInt16(o+8,true)/8192,z=data.getInt16(o+10,true)/8192;
- if(Math.hypot(x,y)<.25||Math.hypot(x,y,z)<.5||Math.hypot(x,y,z)>1.5)return null;
- return {angle:Math.atan2(x,y)*180/Math.PI,rate:-data.getInt16(o+4,true)/16};}
-export function createControllerTilt(panel,{getPad,canDrive}){
- const card=document.createElement('details');card.style.gridColumn='1/-1';card.style.order='5';card.className='input-preview-card';
- card.innerHTML=`<summary>Controller Tilt Steering (Experimental)</summary><p>USB DualSense / DualShock 4 only. Select your active controller first. Disconnect other Sony controllers during testing. Settings are saved automatically; reconnect and recalibrate each session.</p><button type="button" data-connect>Connect controller</button><label><input type="checkbox" data-on> Enable controller tilt steering</label><p data-status role="status">Disconnected</p><button type="button" data-cal>Calibrate center</button><p data-guide hidden>Hold the controller upright like a wheel, level and still.</p><button type="button" data-ready hidden style="background:green;color:white">I'm ready</button><meter data-meter min="-100" max="100" value="0" style="width:100%"></meter><output data-value>0%</output><p><label>Full steering angle <input data-range type="range" min="15" max="80" value="35"><output data-rangeout></output></label></p><p><label>Dead zone <input data-dead type="range" min="0" max="10" value="3"><output data-deadout></output></label></p><label><input data-invert type="checkbox"> Invert steering</label><p><label><input data-hud type="checkbox"> Dynamic HUD rotation (controller override)</label><small>When off, enabled Mobile Tilt Steering HUD preferences are inherited, including intensity, rotation limit and 3D scene rotation.</small></p><p><label>Intensity <input data-int type="range" min="0" max="100" value="100"><output data-intout></output></label></p><p><label>Maximum rotation <input data-limit type="range" min="5" max="80" value="35"><output data-limitout></output></label></p><label><input data-scene type="checkbox"> Rotate 3D scene</label>`;
- panel.append(card);const q=k=>card.querySelector(`[data-${k}]`),status=t=>q('status').textContent=t;
- const keys=['on','range','dead','invert','hud','int','limit','scene'],cfg={};let saved={};try{saved=JSON.parse(localStorage.getItem('scud-controller-tilt-v1'))||{};}catch{}
- function persist(){saved={...cfg};try{localStorage.setItem('scud-controller-tilt-v1',JSON.stringify(cfg));}catch{}}
- function sync(){for(const k of keys){const e=q(k);cfg[k]=e.type==='checkbox'?e.checked:+e.value;if(q(k+'out'))q(k+'out').textContent=e.value;}}
- for(const k of keys){const e=q(k);if(e.type==='checkbox')e.checked=saved[k]===true;else if(Number.isFinite(saved[k]))e.value=String(clamp(saved[k],+e.min,+e.max));e.oninput=sync;e.onchange=()=>{sync();persist();};}sync();
- let device=null,identity='',roll=null,center=null,last=-Infinity,timer=null,busy=false,paint=0,filtered=0;
- const key=p=>p?`${p.index}:${p.id}`:'';
- const fresh=()=>!!device?.opened&&!document.hidden&&key(getPad())===identity&&roll!==null&&performance.now()-last<250;
- const value=()=>cfg.on&&fresh()&&center!==null&&!timer?Math.round(Math.sign(wrap(roll-center))*clamp((Math.abs(wrap(roll-center))-cfg.dead)/Math.max(1,cfg.range-cfg.dead),0,1)*(cfg.invert?-100:100)):null;
- let sx=0,sy=0,n=0;
- function receive(e){if(e.device!==device||document.hidden)return;const m=decode(device.productId,e.reportId,e.data);if(!m)return;const now=performance.now(),dt=(now-last)/1000;roll=roll===null||dt>.25?m.angle:wrap(roll+m.rate*dt+wrap(m.angle-roll-m.rate*dt)*(1-Math.exp(-dt/.08)));last=now;if(timer){sx+=Math.cos(roll*Math.PI/180);sy+=Math.sin(roll*Math.PI/180);n++;}}
- function cancel(){clearInterval(timer);timer=null;q('ready').disabled=false;}
- async function disconnect(){cancel();const d=device;device=null;roll=center=null;filtered=0;if(d){d.removeEventListener('inputreport',receive);try{await d.close();}catch{}}q('connect').textContent='Connect controller';status('Disconnected; analog available.');}
- q('connect').onclick=async()=>{if(busy)return;busy=true;try{if(device){await disconnect();return;}if(!navigator.hid){status('WebHID unavailable; use desktop Chrome or Edge.');return;}const [d]=await navigator.hid.requestDevice({filters:[...offsets.keys()].map(productId=>({vendorId:0x054c,productId}))});if(!d)return;const pad=getPad(),id=pad?.id.toLowerCase()||'';if(!pad||!(/054c|sony|dualshock|dualsense|playstation/i.test(id))){status('Select the Sony gamepad first.');return;}if(!d.opened)await d.open();device=d;identity=key(pad);if(typeof saved.invert!=='boolean'){q('invert').checked=d.productId!==0x0ce6;sync();}persist();d.addEventListener('inputreport',receive);q('connect').textContent='Disconnect controller';status('Connected; calibrate after moving controller.');}catch(e){status('Connection failed: '+e.message);}finally{busy=false;}};
- navigator.hid?.addEventListener('disconnect',e=>{if(e.device===device)void disconnect();});
- q('cal').onclick=()=>{if(!fresh()){status('No fresh USB motion data.');return;}q('guide').hidden=q('ready').hidden=false;};
- q('ready').onclick=()=>{if(!fresh()||timer)return;center=null;sx=sy=n=0;q('ready').disabled=true;const end=performance.now()+3000;timer=setInterval(()=>{if(!fresh()){cancel();status('Motion lost. Retry.');return;}const t=end-performance.now();if(t>0){status('Hold still: '+Math.ceil(t/1000));return;}cancel();if(n<10||Math.hypot(sx,sy)/n<.99){status('Keep still and retry.');return;}center=Math.atan2(sy,sx)*180/Math.PI;filtered=0;q('guide').hidden=q('ready').hidden=true;persist();status('Calibrated. Enable steering.');},100);};
- document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();roll=null;}});
- return {update(now){if(!card.open||card.closest('[hidden]')||now-paint<100)return;paint=now;const v=value()??0;q('meter').value=v;q('value').textContent=v+'%';},get active(){return cfg.on&&canDrive()&&value()!==null;},read(analog){if(!this.active||Math.abs(analog)>8){filtered=analog;return analog;}filtered+=(value()-filtered)*.32;return Math.round(filtered);},hudRotation(shared){if(!this.active)return null;const h=cfg.hud?{intensity:cfg.int,limit:cfg.limit,scene:cfg.scene}:shared;if(!h)return null;const limit=clamp(Number(h.limit)||35,5,80),intensity=clamp(Number(h.intensity)||0,0,100);return {angle:clamp(wrap(roll-center)*intensity/100,-limit,limit),limit,scene:!!h.scene};}};
+// Experimental Sony controller motion input through WebHID.
+// WebHID omits the report ID from InputReportEvent.data.
+const devices = new Map([
+  [0x0ce6, { usb: { report: 1, length: 63, offset: 15 }, bluetooth: { report: 49, length: 77, offset: 16 } }],
+  [0x05c4, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
+  [0x09cc, { usb: { report: 1, length: 63, offset: 12 }, bluetooth: { report: 17, length: 77, offset: 14 } }],
+]);
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const wrap = value => ((value + 540) % 360) - 180;
+
+// Decode the motion fields shared by USB and Bluetooth input reports.
+// Bluetooth adds transport headers before the common sensor fields.
+export function decode(productId, reportId, data) {
+  const formats = devices.get(productId);
+  if (!formats) return null;
+  const format = Object.values(formats).find(item => item.report === reportId && item.length === data.byteLength);
+  if (!format) return null;
+
+  const offset = format.offset;
+  const accelX = data.getInt16(offset + 6, true) / 8192;
+  const accelY = data.getInt16(offset + 8, true) / 8192;
+  const accelZ = data.getInt16(offset + 10, true) / 8192;
+  const gravity = Math.hypot(accelX, accelY, accelZ);
+
+  // Reject incomplete reports and sensor values outside a plausible gravity range.
+  if (Math.hypot(accelX, accelY) < 0.25 || gravity < 0.5 || gravity > 1.5) return null;
+
+  return {
+    angle: Math.atan2(accelX, accelY) * 180 / Math.PI,
+    rate: -data.getInt16(offset + 4, true) / 16,
+  };
+}
+
+export function createControllerTilt(panel, { getPad, canDrive }) {
+  const card = document.createElement('details');
+  card.style.gridColumn = '1/-1';
+  card.style.order = '5';
+  card.className = 'input-preview-card';
+  card.innerHTML = `<summary>Controller Tilt Steering (Experimental)</summary>
+    <p>DualSense and DualShock 4 over USB or Bluetooth. Select your active controller first. Disconnect other Sony controllers during testing. Settings are saved automatically; reconnect and recalibrate each session.</p>
+    <button type="button" data-connect>Connect controller</button>
+    <label><input type="checkbox" data-on> Enable controller tilt steering</label>
+    <p data-status role="status">Disconnected</p>
+    <button type="button" data-cal>Calibrate center</button>
+    <p data-guide hidden>Hold the controller upright like a wheel, level and still.</p>
+    <button type="button" data-ready hidden style="background:green;color:white">I'm ready</button>
+    <meter data-meter min="-100" max="100" value="0" style="width:100%"></meter>
+    <output data-value>0%</output>
+    <p><label>Full steering angle <input data-range type="range" min="15" max="80" value="35"><output data-rangeout></output></label></p>
+    <p><label>Dead zone <input data-dead type="range" min="0" max="10" value="3"><output data-deadout></output></label></p>
+    <label><input data-invert type="checkbox"> Invert steering</label>
+    <p><label><input data-hud type="checkbox"> Dynamic HUD rotation (controller override)</label>
+    <small>When off, enabled Mobile Tilt Steering HUD preferences are inherited, including intensity, rotation limit and 3D scene rotation.</small></p>
+    <p><label>Intensity <input data-int type="range" min="0" max="100" value="100"><output data-intout></output></label></p>
+    <p><label>Maximum rotation <input data-limit type="range" min="5" max="80" value="35"><output data-limitout></output></label></p>
+    <label><input data-scene type="checkbox"> Rotate 3D scene</label>`;
+  panel.append(card);
+
+  const query = key => card.querySelector(`[data-${key}]`);
+  const status = message => { query('status').textContent = message; };
+  const keys = ['on', 'range', 'dead', 'invert', 'hud', 'int', 'limit', 'scene'];
+  const config = {};
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('scud-controller-tilt-v1')) || {}; } catch {}
+
+  function persist() {
+    saved = { ...config };
+    try { localStorage.setItem('scud-controller-tilt-v1', JSON.stringify(config)); } catch {}
+  }
+  function sync() {
+    for (const key of keys) {
+      const element = query(key);
+      config[key] = element.type === 'checkbox' ? element.checked : +element.value;
+      if (query(key + 'out')) query(key + 'out').textContent = element.value;
+    }
+  }
+  for (const key of keys) {
+    const element = query(key);
+    if (element.type === 'checkbox') element.checked = saved[key] === true;
+    else if (Number.isFinite(saved[key])) element.value = String(clamp(saved[key], +element.min, +element.max));
+    element.oninput = sync;
+    element.onchange = () => { sync(); persist(); };
+  }
+  sync();
+
+  let device = null, identity = '', roll = null, center = null;
+  let last = -Infinity, timer = null, busy = false, paint = 0, filtered = 0;
+  const padKey = pad => pad ? `${pad.index}:${pad.id}` : '';
+  const fresh = () => !!device?.opened && !document.hidden && padKey(getPad()) === identity &&
+    roll !== null && performance.now() - last < 250;
+  const value = () => config.on && fresh() && center !== null && !timer
+    ? Math.round(Math.sign(wrap(roll - center)) *
+      clamp((Math.abs(wrap(roll - center)) - config.dead) / Math.max(1, config.range - config.dead), 0, 1) *
+      (config.invert ? -100 : 100))
+    : null;
+
+  let sumX = 0, sumY = 0, samples = 0;
+  function receive(event) {
+    if (event.device !== device || document.hidden) return;
+    const motion = decode(device.productId, event.reportId, event.data);
+    if (!motion) return;
+
+    const now = performance.now();
+    const delta = (now - last) / 1000;
+    roll = roll === null || delta > 0.25
+      ? motion.angle
+      : wrap(roll + motion.rate * delta + wrap(motion.angle - roll - motion.rate * delta) * (1 - Math.exp(-delta / 0.08)));
+    last = now;
+
+    if (timer) {
+      sumX += Math.cos(roll * Math.PI / 180);
+      sumY += Math.sin(roll * Math.PI / 180);
+      samples++;
+    }
+  }
+
+  function cancelCalibration() {
+    clearInterval(timer);
+    timer = null;
+    query('ready').disabled = false;
+  }
+
+  async function disconnect() {
+    cancelCalibration();
+    const current = device;
+    device = null;
+    roll = center = null;
+    filtered = 0;
+    if (current) {
+      current.removeEventListener('inputreport', receive);
+      try { await current.close(); } catch {}
+    }
+    query('connect').textContent = 'Connect controller';
+    status('Disconnected; analog controls remain available.');
+  }
+
+  query('connect').onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      if (device) {
+        await disconnect();
+        return;
+      }
+      if (!navigator.hid) {
+        status('WebHID unavailable. Use a supported desktop browser over HTTPS or localhost.');
+        return;
+      }
+
+      const [selected] = await navigator.hid.requestDevice({
+        filters: [...devices.keys()].map(productId => ({ vendorId: 0x054c, productId })),
+      });
+      if (!selected) return;
+
+      const pad = getPad();
+      const padName = pad?.id.toLowerCase() || '';
+      if (!pad || !/(054c|sony|dualshock|dualsense|playstation)/i.test(padName)) {
+        status('Select the Sony gamepad in Active controller first.');
+        return;
+      }
+
+      if (!selected.opened) await selected.open();
+      device = selected;
+      identity = padKey(pad);
+
+      // A DualShock 4 may send a short Bluetooth report without sensor data
+      // until its Bluetooth calibration feature report is requested.
+      if (selected.productId !== 0x0ce6 && typeof selected.receiveFeatureReport === 'function') {
+        try { await selected.receiveFeatureReport(0x05); } catch {}
+      }
+
+      if (typeof saved.invert !== 'boolean') {
+        query('invert').checked = selected.productId !== 0x0ce6;
+        sync();
+      }
+      persist();
+      selected.addEventListener('inputreport', receive);
+      query('connect').textContent = 'Disconnect controller';
+      status('Connected. Waiting for USB or Bluetooth motion reports; calibrate when the meter responds.');
+    } catch (error) {
+      status('Connection failed: ' + error.message);
+    } finally {
+      busy = false;
+    }
+  };
+
+  navigator.hid?.addEventListener('disconnect', event => {
+    if (event.device === device) void disconnect();
+  });
+
+  query('cal').onclick = () => {
+    if (!fresh()) {
+      status('No recent motion data. Check the controller connection and try again.');
+      return;
+    }
+    query('guide').hidden = query('ready').hidden = false;
+  };
+
+  query('ready').onclick = () => {
+    if (!fresh() || timer) return;
+    center = null;
+    sumX = sumY = samples = 0;
+    query('ready').disabled = true;
+    const end = performance.now() + 3000;
+    timer = setInterval(() => {
+      if (!fresh()) {
+        cancelCalibration();
+        status('Motion data lost. Retry calibration.');
+        return;
+      }
+      const remaining = end - performance.now();
+      if (remaining > 0) {
+        status('Hold still: ' + Math.ceil(remaining / 1000));
+        return;
+      }
+      cancelCalibration();
+      if (samples < 10 || Math.hypot(sumX, sumY) / samples < 0.99) {
+        status('Keep the controller still and retry.');
+        return;
+      }
+      center = Math.atan2(sumY, sumX) * 180 / Math.PI;
+      filtered = 0;
+      query('guide').hidden = query('ready').hidden = true;
+      persist();
+      status('Calibrated. Enable steering.');
+    }, 100);
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      cancelCalibration();
+      roll = null;
+    }
+  });
+
+  return {
+    update(now) {
+      if (!card.open || card.closest('[hidden]') || now - paint < 100) return;
+      paint = now;
+      const current = value() ?? 0;
+      query('meter').value = current;
+      query('value').textContent = current + '%';
+    },
+    get active() { return config.on && canDrive() && value() !== null; },
+    read(analog) {
+      if (!this.active || Math.abs(analog) > 8) {
+        filtered = analog;
+        return analog;
+      }
+      filtered += (value() - filtered) * 0.32;
+      return Math.round(filtered);
+    },
+    hudRotation(shared) {
+      if (!this.active) return null;
+      const hud = config.hud ? { intensity: config.int, limit: config.limit, scene: config.scene } : shared;
+      if (!hud) return null;
+      const limit = clamp(Number(hud.limit) || 35, 5, 80);
+      const intensity = clamp(Number(hud.intensity) || 0, 0, 100);
+      return {
+        angle: clamp(wrap(roll - center) * intensity / 100, -limit, limit),
+        limit,
+        scene: !!hud.scene,
+      };
+    },
+  };
 }
